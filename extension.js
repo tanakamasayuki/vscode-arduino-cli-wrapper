@@ -3473,9 +3473,9 @@ async function runArduinoCliUpdate(options = {}) {
  * reload existing instances so they see the new indexes.
  * Throws with `indexFailed = true` when an index could not be downloaded.
  */
-async function updateIndexesViaGrpc() {
+async function updateIndexesViaGrpc({ quiet = false } = {}) {
   const channel = getOutput();
-  channel.show();
+  if (!quiet) channel.show();
   channel.appendLine(`${ANSI.cyan}$ arduino-cli update (gRPC)${ANSI.reset}`);
   const reports = [];
   await withDefaultInstance(async (client, instance) => {
@@ -3499,6 +3499,44 @@ async function updateIndexesViaGrpc() {
     throw err;
   }
   channel.appendLine(`${ANSI.bold}${ANSI.green}[done]${ANSI.reset}`);
+}
+
+/** True when a gRPC failure means the daemon itself could not be used (so the CLI may be tried). */
+function isDaemonUnavailableError(err) {
+  if (!err || !err.grpc) return true; // daemon start/connection problems are plain errors
+  return err.code === 14 /* UNAVAILABLE */ || err.code === 12 /* UNIMPLEMENTED */;
+}
+
+/**
+ * Run a package operation (core/library install or uninstall) over gRPC with
+ * progress in the output channel; fall back to the CLI only when the daemon is
+ * unavailable. Instances are reloaded afterwards so they see the change.
+ */
+async function runPackageOperation({ grpcMethod, request, cliArgs }) {
+  const channel = getOutput();
+  try {
+    channel.appendLine(`${ANSI.cyan}$ arduino-cli ${cliArgs.join(' ')} (gRPC)${ANSI.reset}`);
+    const state = {};
+    await withDefaultInstance((client, instance) => client.serverStream(grpcMethod, { instance, ...request }, {
+      onData: (msg) => {
+        const line = grpcProgress.formatDownloadProgress(msg && (msg.progress || msg.downloadProgress), state)
+          || grpcProgress.formatTaskProgress(msg && msg.taskProgress);
+        if (line) channel.appendLine(line);
+      }
+    }));
+    await getArduinoService().reloadInstances();
+    channel.appendLine(`${ANSI.bold}${ANSI.green}[done]${ANSI.reset}`);
+  } catch (err) {
+    if (!isDaemonUnavailableError(err)) throw err;
+    channel.appendLine(t('daemonFallback', { op: cliArgs.slice(0, 2).join(' '), msg: err && err.message ? err.message : String(err) }));
+    await runCliCaptureOutput(cliArgs);
+  }
+}
+
+/** Split `package:arch` into PlatformInstall/Uninstall request fields. */
+function splitPlatformId(id) {
+  const [platformPackage = '', architecture = ''] = String(id || '').split(':');
+  return { platformPackage, architecture };
 }
 
 async function commandUpdate() {
@@ -10958,11 +10996,48 @@ function buildCommandCenterCoreList(searchText, installedText) {
   return output;
 }
 
+/**
+ * Load Command Center data over gRPC: refresh indexes (errors are returned as
+ * `updateError`), then PlatformSearch or LibrarySearch + LibraryList, converted
+ * to the CLI JSON text the list builders parse. Returns null when the daemon
+ * cannot be used so the caller runs the CLI instead.
+ * @param {'cores'|'libraries'} kind
+ */
+async function loadCommandCenterPackagesViaGrpc(kind) {
+  let updateError = null;
+  try {
+    try { await updateIndexesViaGrpc({ quiet: true }); } catch (err) {
+      // Download failures are reported as a warning; only an unusable daemon aborts.
+      if (!(err && (err.indexFailed || !isDaemonUnavailableError(err)))) throw err;
+      updateError = err;
+    }
+    return await withDefaultInstance(async (client, instance) => {
+      if (kind === 'cores') {
+        const json = grpcConvert.platformSearchToCliJson(await client.unary('platformSearch', { instance, searchArgs: '' }));
+        return { search: JSON.stringify(json.search), list: JSON.stringify(json.list), updateError };
+      }
+      // omitReleasesDetails keeps the payload small (about 6 MB instead of 80 MB of CLI JSON).
+      const search = grpcConvert.librarySearchToCliJson(await client.unary('librarySearch', { instance, searchArgs: '', omitReleasesDetails: true }, { timeoutMs: 120000 }));
+      const list = grpcConvert.libraryListToCliJson(await client.unary('libraryList', { instance }));
+      return { search: JSON.stringify(search), list: JSON.stringify(list), updateError };
+    });
+  } catch (err) {
+    getOutput().appendLine(t('daemonFallback', { op: kind === 'cores' ? 'core search' : 'lib search', msg: err && err.message ? err.message : String(err) }));
+    return null;
+  }
+}
+
 async function loadCommandCenterCores(panel) {
   panel.webview.postMessage({ type: 'coresBusy', value: true });
   try {
     const ready = await ensureCliReady();
     if (!ready) throw new Error(t('cliCheckFail'));
+    const grpcData = await loadCommandCenterPackagesViaGrpc('cores');
+    if (grpcData) {
+      panel.webview.postMessage({ type: 'coresData', cores: buildCommandCenterCoreList(grpcData.search, grpcData.list), raw: { search: grpcData.search, list: grpcData.list } });
+      if (grpcData.updateError) panel.webview.postMessage({ type: 'status', message: t('commandCenterCoreUpdateWarn', { msg: commandCenterErrorMessage(grpcData.updateError) }) });
+      return;
+    }
     let updateError = null;
     try {
       await runCliCaptureOutput(['update']);
@@ -11042,7 +11117,7 @@ async function installCommandCenterCore(panel, coreName, version) {
   let succeeded = false;
   try {
     const target = selectedVersion ? `${coreName}@${selectedVersion}` : coreName;
-    await runCliCaptureOutput(['core', 'install', target]);
+    await runPackageOperation({ grpcMethod: 'platformInstall', request: { ...splitPlatformId(coreName), version: selectedVersion }, cliArgs: ['core', 'install', target] });
     const versionLabel = selectedVersion || (_isJa ? '最新' : 'latest');
     panel.webview.postMessage({ type: 'status', message: t('commandCenterCoreInstallDone', { name: coreName, version: versionLabel }) });
     succeeded = true;
@@ -11068,7 +11143,7 @@ async function uninstallCommandCenterCore(panel, coreName) {
   panel.webview.postMessage({ type: 'coreCommandState', name: coreName, action: 'uninstall', running: true });
   let succeeded = false;
   try {
-    await runCliCaptureOutput(['core', 'uninstall', coreName]);
+    await runPackageOperation({ grpcMethod: 'platformUninstall', request: splitPlatformId(coreName), cliArgs: ['core', 'uninstall', coreName] });
     panel.webview.postMessage({ type: 'status', message: t('commandCenterCoreUninstallDone', { name: coreName }) });
     succeeded = true;
   } catch (err) {
@@ -11209,6 +11284,12 @@ async function loadCommandCenterLibraries(panel) {
   try {
     const ready = await ensureCliReady();
     if (!ready) throw new Error(t('cliCheckFail'));
+    const grpcData = await loadCommandCenterPackagesViaGrpc('libraries');
+    if (grpcData) {
+      panel.webview.postMessage({ type: 'librariesData', libraries: buildCommandCenterLibraryList(grpcData.search, grpcData.list), raw: { search: grpcData.search, list: grpcData.list } });
+      if (grpcData.updateError) panel.webview.postMessage({ type: 'status', message: t('commandCenterLibraryUpdateWarn', { msg: commandCenterErrorMessage(grpcData.updateError) }) });
+      return;
+    }
     let updateError = null;
     try {
       await runCliCaptureOutput(['update']);
@@ -11286,7 +11367,7 @@ async function installCommandCenterLibrary(panel, name, version) {
   let succeeded = false;
   try {
     const target = selectedVersion ? `${name}@${selectedVersion}` : name;
-    await runCliCaptureOutput(['lib', 'install', target]);
+    await runPackageOperation({ grpcMethod: 'libraryInstall', request: { name, version: selectedVersion }, cliArgs: ['lib', 'install', target] });
     const versionLabel = selectedVersion || (_isJa ? '最新' : 'latest');
     panel.webview.postMessage({ type: 'status', message: t('commandCenterLibraryInstallDone', { name, version: versionLabel }) });
     succeeded = true;
@@ -11312,7 +11393,7 @@ async function uninstallCommandCenterLibrary(panel, name) {
   panel.webview.postMessage({ type: 'libraryCommandState', name, action: 'uninstall', running: true });
   let succeeded = false;
   try {
-    await runCliCaptureOutput(['lib', 'uninstall', name]);
+    await runPackageOperation({ grpcMethod: 'libraryUninstall', request: { name }, cliArgs: ['lib', 'uninstall', name] });
     panel.webview.postMessage({ type: 'status', message: t('commandCenterLibraryUninstallDone', { name }) });
     succeeded = true;
   } catch (err) {
