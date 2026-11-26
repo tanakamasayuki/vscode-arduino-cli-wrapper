@@ -45,6 +45,7 @@ const STATE_MONITOR_CONFIG = 'arduino-cli.monitorConfig';
 const STATE_LAST_PROFILE = 'arduino-cli.lastProfileApplied';
 const STATE_LAST_AUTO_UPDATE = 'arduino-cli.lastAutoUpdateAt';
 const STATE_MANAGED_CLI = 'arduino-cli.managedCli';
+const STATE_MANAGED_WINDOWS_CLI = 'arduino-cli.managedWindowsCli';
 const MANAGED_CLI_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const STATE_SELECTED_SKETCH = 'arduino-cli.selectedSketchDir';
 const STATE_SELECTED_PROFILE = 'arduino-cli.selectedProfile';
@@ -2537,6 +2538,11 @@ async function autoDetectWindowsCliExecutable(channel) {
 }
 
 async function resolveWindowsCliExecutable(channel) {
+  // WSL + managed mode: use the extension-managed Windows arduino-cli.exe.
+  if (_isWslEnv && isManagedCliEnabled()) {
+    try { await ensureManagedWindowsCli(); } catch (_) { /* fall back to detection */ }
+    if (managedWindowsCliExe) return managedWindowsCliExe;
+  }
   if (sessionCliExeOverride) return sessionCliExeOverride;
   if (process.platform === 'win32' || _isWslEnv) {
     const detected = await autoDetectWindowsCliExecutable(channel);
@@ -2583,8 +2589,11 @@ const cliReadyCache = new Map();
 
 /** Path of the extension-managed arduino-cli executable ('' when not installed). */
 let managedCliExe = '';
-/** In-flight managed CLI install/update, shared by all callers. */
-let managedCliPromise = null;
+/** WSL only: path (WSL form) of the managed Windows arduino-cli.exe used for serial operations. */
+let managedWindowsCliExe = '';
+/** In-flight managed CLI install/update per flavor, shared by all callers. */
+const managedCliPromises = new Map();
+let windowsLocalAppDataCache;
 
 /** The managed CLI is used when `arduino-cli-wrapper.path` is left empty. */
 function isManagedCliEnabled() {
@@ -2597,6 +2606,50 @@ function getManagedCliInstallRoot() {
   return path.join(extContext.globalStorageUri.fsPath, 'arduino-cli');
 }
 
+/** WSL only: resolve %LOCALAPPDATA% of the Windows user as a WSL path ('' when unavailable). */
+async function getWindowsLocalAppDataFromWsl() {
+  if (windowsLocalAppDataCache !== undefined) return windowsLocalAppDataCache;
+  const cwd = getWslDriveRoot() || undefined;
+  const value = await new Promise((resolve) => {
+    let out = '';
+    try {
+      // cwd on the Windows drive avoids cmd.exe's "UNC paths are not supported" warning.
+      const child = cp.spawn('cmd.exe', ['/d', '/c', 'echo %LOCALAPPDATA%'], { cwd, shell: false, windowsHide: true });
+      child.stdout.on('data', (d) => { out += d.toString(); });
+      child.on('error', () => resolve(''));
+      child.on('close', () => resolve(out.trim()));
+    } catch (_) { resolve(''); }
+  });
+  windowsLocalAppDataCache = /^[A-Za-z]:[\\/]/.test(value) ? windowsDrivePathToWsl(value) : '';
+  return windowsLocalAppDataCache;
+}
+
+/**
+ * Managed CLI variants:
+ * - native: the CLI for this extension host (Linux in WSL, Windows/macOS/Linux otherwise).
+ * - windows: WSL only, the Windows arduino-cli.exe used for COM port operations. It lives on the
+ *   Windows drive because launching it from the Linux file system is several times slower.
+ */
+const MANAGED_CLI_FLAVORS = Object.freeze({
+  native: {
+    stateKey: STATE_MANAGED_CLI,
+    getTarget: () => cliInstaller.getPlatformTarget(),
+    getInstallRoot: async () => getManagedCliInstallRoot(),
+    setExe: (p) => { managedCliExe = p; },
+    label: ''
+  },
+  windows: {
+    stateKey: STATE_MANAGED_WINDOWS_CLI,
+    getTarget: () => cliInstaller.getPlatformTarget('win32', process.arch === 'arm64' ? 'arm64' : 'x64'),
+    getInstallRoot: async () => {
+      const base = await getWindowsLocalAppDataFromWsl();
+      return base ? path.join(base, 'arduino-cli-wrapper', 'arduino-cli') : '';
+    },
+    setExe: (p) => { managedWindowsCliExe = p; },
+    label: ' (Windows)'
+  }
+});
+
 /**
  * Make sure the managed arduino-cli is installed and, when due, up to date.
  * - First run: downloads the latest release with a notification progress.
@@ -2606,24 +2659,36 @@ function getManagedCliInstallRoot() {
  * @param {{force?: boolean}} [options] force = check now and report the result.
  */
 function ensureManagedCli(options = {}) {
-  if (managedCliPromise) return managedCliPromise;
-  managedCliPromise = runEnsureManagedCli(options).finally(() => { managedCliPromise = null; });
-  return managedCliPromise;
+  return ensureManagedCliFlavor('native', options);
 }
 
-async function runEnsureManagedCli(options = {}) {
+/** WSL only: ensure the managed Windows arduino-cli.exe (see MANAGED_CLI_FLAVORS.windows). */
+function ensureManagedWindowsCli(options = {}) {
+  if (!_isWslEnv) return Promise.resolve(false);
+  return ensureManagedCliFlavor('windows', options);
+}
+
+function ensureManagedCliFlavor(flavorName, options = {}) {
+  if (managedCliPromises.has(flavorName)) return managedCliPromises.get(flavorName);
+  const promise = runEnsureManagedCli(MANAGED_CLI_FLAVORS[flavorName], options)
+    .finally(() => { managedCliPromises.delete(flavorName); });
+  managedCliPromises.set(flavorName, promise);
+  return promise;
+}
+
+async function runEnsureManagedCli(flavor, options = {}) {
   const force = !!(options && options.force);
   if (!extContext || !isManagedCliEnabled()) return false;
   const channel = getOutput();
-  const target = cliInstaller.getPlatformTarget();
-  const installRoot = getManagedCliInstallRoot();
+  const target = flavor.getTarget();
+  const installRoot = await flavor.getInstallRoot();
   if (!target || !installRoot) {
-    channel.appendLine(t('cliManagedUnsupported', { platform: `${process.platform}/${process.arch}` }));
+    channel.appendLine(t('cliManagedUnsupported', { platform: `${process.platform}/${process.arch}${flavor.label}` }));
     return false;
   }
-  const state = extContext.globalState.get(STATE_MANAGED_CLI, {}) || {};
+  const state = extContext.globalState.get(flavor.stateKey, {}) || {};
   const installed = state.path && fs.existsSync(state.path) ? state : null;
-  managedCliExe = installed ? installed.path : '';
+  flavor.setExe(installed ? installed.path : '');
   const autoUpdate = vscode.workspace.getConfiguration().get('arduino-cli-wrapper.cliAutoUpdate', true) !== false;
   const due = !state.checkedAt || (Date.now() - Number(state.checkedAt)) > MANAGED_CLI_CHECK_INTERVAL_MS;
   if (installed && !force && !(autoUpdate && due)) return true;
@@ -2632,17 +2697,19 @@ async function runEnsureManagedCli(options = {}) {
   try {
     latest = await cliInstaller.resolveLatestVersion(target);
   } catch (err) {
-    channel.appendLine(t('cliManagedCheckFail', { msg: err && err.message ? err.message : String(err) }));
-    if (force) vscode.window.showWarningMessage(t('cliManagedCheckFail', { msg: err && err.message ? err.message : String(err) }));
+    const msg = t('cliManagedCheckFail', { msg: err && err.message ? err.message : String(err) });
+    channel.appendLine(msg);
+    if (force) vscode.window.showWarningMessage(msg);
     return !!installed;
   }
-  await extContext.globalState.update(STATE_MANAGED_CLI, { ...state, checkedAt: Date.now() });
+  await extContext.globalState.update(flavor.stateKey, { ...state, checkedAt: Date.now() });
   if (installed && cliInstaller.compareVersions(latest, installed.version) <= 0) {
-    if (force) vscode.window.showInformationMessage(t('cliManagedUpToDate', { version: installed.version }));
+    if (force) vscode.window.showInformationMessage(t('cliManagedUpToDate', { version: `${installed.version}${flavor.label}` }));
     return true;
   }
 
-  const title = t('cliManagedDownloading', { version: latest });
+  const versionLabel = `${latest}${flavor.label}`;
+  const title = t('cliManagedDownloading', { version: versionLabel });
   const location = installed ? vscode.ProgressLocation.Window : vscode.ProgressLocation.Notification;
   try {
     const exePath = await vscode.window.withProgress({ location, title }, async (progress) => {
@@ -2658,19 +2725,19 @@ async function runEnsureManagedCli(options = {}) {
         }
       });
     });
-    await extContext.globalState.update(STATE_MANAGED_CLI, { version: latest, path: exePath, checkedAt: Date.now() });
-    managedCliExe = exePath;
+    await extContext.globalState.update(flavor.stateKey, { version: latest, path: exePath, checkedAt: Date.now() });
+    flavor.setExe(exePath);
     cliReadyCache.clear();
     await cliInstaller.removeOtherVersions(installRoot, latest);
     const msg = installed
-      ? t('cliManagedUpdated', { from: installed.version, to: latest })
-      : t('cliManagedInstalled', { version: latest });
+      ? t('cliManagedUpdated', { from: `${installed.version}${flavor.label}`, to: versionLabel })
+      : t('cliManagedInstalled', { version: versionLabel });
     channel.appendLine(msg);
     vscode.window.setStatusBarMessage(msg, 5000);
     if (force) vscode.window.showInformationMessage(msg);
     return true;
   } catch (err) {
-    const msg = t('cliManagedInstallFail', { version: latest, msg: err && err.message ? err.message : String(err) });
+    const msg = t('cliManagedInstallFail', { version: versionLabel, msg: err && err.message ? err.message : String(err) });
     channel.appendLine(msg);
     if (force || !installed) vscode.window.showWarningMessage(msg);
     return !!installed;
@@ -2686,6 +2753,7 @@ async function commandUpdateCli() {
     return;
   }
   await ensureManagedCli({ force: true });
+  if (_isWslEnv) await ensureManagedWindowsCli({ force: true });
 }
 
 // Run a quick check to ensure arduino-cli is available and runnable.
@@ -6491,7 +6559,14 @@ function activate(context) {
   extContext = context;
   // Install or refresh the managed arduino-cli in the background when the workspace has sketches;
   // otherwise it is fetched on demand because every command awaits it via ensureCliReady.
-  hasInoInWorkspace().then((hasIno) => (hasIno ? ensureManagedCli() : false)).catch(() => { });
+  // In WSL the Windows arduino-cli.exe (COM ports) follows sequentially to avoid parallel downloads.
+  hasInoInWorkspace()
+    .then(async (hasIno) => {
+      if (!hasIno) return;
+      await ensureManagedCli();
+      if (_isWslEnv) await ensureManagedWindowsCli();
+    })
+    .catch(() => { });
   try {
     const storedTs = Number(context.globalState.get(STATE_LAST_AUTO_UPDATE, 0));
     if (!Number.isNaN(storedTs) && storedTs > 0) {

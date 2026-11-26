@@ -64,20 +64,18 @@ If Arduino CLI builds feel slow on Windows, you can offload compilation to a Lin
    ```
    Complete the first boot prompt by setting your Linux username and password. Skip this step if you already have WSL installed.
 
-2. **Set up Arduino CLI inside WSL**
+2. **Arduino CLI (usually nothing to do)**
+   - When `arduino-cli-wrapper.path` is empty (the default), the extension downloads and manages both the WSL `arduino-cli` and the Windows `arduino-cli.exe` used for Upload / Monitor. The Windows binary is stored on the Windows side under `%LOCALAPPDATA%\arduino-cli-wrapper\arduino-cli\` because it starts much faster there.
+   - To use your own CLI instead, install it inside WSL as below and set `arduino-cli-wrapper.path` to `arduino-cli` (the Windows `arduino-cli.exe` is then detected from the Windows PATH or the Arduino IDE bundle).
    ```bash
    # Inside your WSL terminal (Ubuntu)
-   sudo apt update
    curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=~/.local/bin sh
-   arduino-cli config init
-   arduino-cli update
    ```
-   Verify with `arduino-cli version`.
 
 3. **Connect VS Code to WSL**
    - From the command palette select **Remote-WSL: New Window**, choose Ubuntu, and let VS Code reopen in WSL mode.
    - Install this extension in the WSL environment when prompted.
-   - Leave `arduino-cli-wrapper.path` empty to auto-detect `/usr/local/bin/arduino-cli`, or set the full path explicitly if you prefer.
+   - Leave `arduino-cli-wrapper.path` empty to use the extension-managed `arduino-cli`, or set `arduino-cli` or a full path to use your own.
 
 4. **Compile on Linux**
    - Open your sketch folder while connected to WSL and run **Arduino CLI: Compile Sketch**. Linux-side build outputs (e.g. under `/home/<user>/.arduino15/`) are created automatically.
@@ -86,7 +84,7 @@ If Arduino CLI builds feel slow on Windows, you can offload compilation to a Lin
    - When you trigger Upload or Monitor, the extension switches to `arduino-cli.exe` on Windows, connecting to `COM` ports directly. No extra serial configuration inside WSL is required.
 
 6. **Upload Data and Debug notes**
-   - Upload Data now bridges both sides automatically: the filesystem image is built inside WSL, yet when a Windows `COM` port is selected the extension reruns `arduino-cli.exe --show-properties` plus `esptool.exe` on Windows to program the board—no `usbipd` forwarding is required as long as `arduino-cli.exe` is on the Windows PATH.
+   - Upload Data now bridges both sides automatically: the filesystem image is built inside WSL, yet when a Windows `COM` port is selected the extension reruns `arduino-cli.exe --show-properties` plus `esptool.exe` on Windows to program the board—no `usbipd` forwarding is required.
    - `Arduino CLI: Debug` still cannot access Windows-hosted serial ports from WSL. Either forward the USB device into WSL with `usbipd-win` (so it appears under `/dev/tty*`) or run Debug from Windows instead.
 
 7. **Troubleshooting tips**

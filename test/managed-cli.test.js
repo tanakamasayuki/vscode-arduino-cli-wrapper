@@ -58,7 +58,9 @@ function load({ settings = {}, globalState = {} } = {}) {
   vm.runInContext(`
     cliInstaller.resolveLatestVersion = (...a) => fakeInstaller.resolveLatestVersion(...a);
     cliInstaller.installVersion = (...a) => fakeInstaller.installVersion(...a);
-    cliInstaller.getPlatformTarget = () => ({ os: 'Linux', arch: '64bit', ext: 'tar.gz', exeName: 'arduino-cli' });
+    cliInstaller.getPlatformTarget = (platform) => (platform === 'win32'
+      ? { os: 'Windows', arch: '64bit', ext: 'zip', exeName: 'arduino-cli.exe' }
+      : { os: 'Linux', arch: '64bit', ext: 'tar.gz', exeName: 'arduino-cli' });
   `, context);
   const cleanup = () => fs.rmSync(storageDir, { recursive: true, force: true });
   return { context, store, calls, messages, storageDir, cleanup };
@@ -139,5 +141,38 @@ test('nothing is downloaded when an explicit path is configured', async (t) => {
   t.after(env.cleanup);
   assert.equal(await env.context.ensureManagedCli({ force: true }), false);
   assert.equal(env.calls.latest, 0);
+  assert.equal(env.calls.install.length, 0);
+});
+
+test('the Windows variant installs arduino-cli.exe under %LOCALAPPDATA% with its own state', async (t) => {
+  const env = load();
+  t.after(env.cleanup);
+  const localAppData = path.join(env.storageDir, 'win-localappdata');
+  env.context.getWindowsLocalAppDataFromWsl = async () => localAppData;
+  const targets = [];
+  env.context.fakeInstaller.installVersion = async ({ version, installRoot, target }) => {
+    targets.push(target);
+    const dir = path.join(installRoot, version);
+    fs.mkdirSync(dir, { recursive: true });
+    const exe = path.join(dir, target.exeName);
+    fs.writeFileSync(exe, 'bin');
+    return exe;
+  };
+  const ok = await vm.runInContext('runEnsureManagedCli(MANAGED_CLI_FLAVORS.windows)', env.context);
+  assert.equal(ok, true);
+  assert.equal(targets[0].os, 'Windows');
+  assert.equal(targets[0].exeName, 'arduino-cli.exe');
+  const state = env.store['arduino-cli.managedWindowsCli'];
+  assert.equal(state.path, path.join(localAppData, 'arduino-cli-wrapper', 'arduino-cli', '1.6.0', 'arduino-cli.exe'));
+  assert.equal(vm.runInContext('managedWindowsCliExe', env.context), state.path);
+  assert.equal(env.store['arduino-cli.managedCli'], undefined);
+});
+
+test('the Windows variant is skipped when %LOCALAPPDATA% cannot be resolved', async (t) => {
+  const env = load();
+  t.after(env.cleanup);
+  env.context.getWindowsLocalAppDataFromWsl = async () => '';
+  const ok = await vm.runInContext('runEnsureManagedCli(MANAGED_CLI_FLAVORS.windows)', env.context);
+  assert.equal(ok, false);
   assert.equal(env.calls.install.length, 0);
 });

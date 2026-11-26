@@ -64,20 +64,18 @@ Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows S
    ```
    インストール後、初回起動でユーザー名とパスワードを設定します。既に WSL を利用している場合はこのステップをスキップできます。
 
-2. **WSL 内に Arduino CLI をセットアップ**
+2. **Arduino CLI の準備(通常は不要)**
+   - 設定 `arduino-cli-wrapper.path` が空欄(既定)なら、拡張機能が WSL 用の `arduino-cli` と、Upload / Monitor 用の Windows 版 `arduino-cli.exe` の両方を自動でダウンロードして管理します。Windows 版は起動を速くするため Windows 側の `%LOCALAPPDATA%\arduino-cli-wrapper\arduino-cli\` に置きます。
+   - 自分でインストールした CLI を使う場合は、WSL 内で次のようにインストールし、`arduino-cli-wrapper.path` に `arduino-cli` を指定してください(この場合、Windows 側の `arduino-cli.exe` も Windows の PATH や Arduino IDE 同梱版から自動検出します)。
    ```bash
    # WSL (Ubuntu) ターミナル内
-   sudo apt update
    curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=~/.local/bin sh
-   arduino-cli config init
-   arduino-cli update
    ```
-   `arduino-cli version` コマンドでインストールが完了しているか確認してください。
 
 3. **VS Code から WSL リモートへ接続**
    - VS Code のコマンドパレットから “Remote-WSL: 新しいウィンドウで開く” を選び、Ubuntu 環境を開きます。
    - この拡張機能を WSL 側にもインストールします (初回起動時に VS Code から確認ダイアログが出ます)。
-   - 設定 `arduino-cli-wrapper.path` が空の場合は、WSL の `arduino-cli` を自動検出して利用します。明示的に指定したい場合は `arduino-cli` のフルパス (`/usr/local/bin/arduino-cli` など) を入力してください。
+   - 設定 `arduino-cli-wrapper.path` が空の場合は、拡張機能が管理する `arduino-cli` を利用します。自分の CLI を使う場合は `arduino-cli` やフルパス (`/usr/local/bin/arduino-cli` など) を入力してください。
 
 4. **WSL 上でビルドする**
    - WSL 上のワークスペースで `.ino` を含むフォルダーを開きます。
@@ -87,7 +85,7 @@ Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows S
    - この拡張機能は WSL 環境でも、Upload / Monitor コマンドを実行すると自動的に Windows 側の `arduino-cli.exe` を起動し、`COM` ポートへ直接接続します。WSL でシリアルポートを設定する必要はありません。
 
 6. **Upload Data / Debug の注意点**
-   - Upload Data は WSL からでも Windows の `COM` ポートへ書き込めるようになりました。WSL 内でファイルシステムイメージを生成しつつ、Windows 側では自動的に `arduino-cli.exe --show-properties` と `esptool.exe` を呼び出して転送するため、`usbipd` でのデバイス転送は不要です（`arduino-cli.exe` が Windows の PATH に含まれていることだけ確認してください）。
+   - Upload Data は WSL からでも Windows の `COM` ポートへ書き込めるようになりました。WSL 内でファイルシステムイメージを生成しつつ、Windows 側では自動的に `arduino-cli.exe --show-properties` と `esptool.exe` を呼び出して転送するため、`usbipd` でのデバイス転送は不要です。
    - `Arduino CLI: Debug` は依然として WSL から Windows ホストのシリアルポートへ接続できません。`usbipd-win` でデバイスを `/dev/tty*` として認識させるか、Windows 側の VS Code / Arduino CLI で Debug を実行してください。
 
 7. **トラブルシューティング**

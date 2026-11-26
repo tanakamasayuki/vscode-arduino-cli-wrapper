@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) In WSL, the Windows `arduino-cli.exe` used for Upload / Monitor / board listing is now managed too. It is installed under `%LOCALAPPDATA%\arduino-cli-wrapper\arduino-cli\` on the Windows side (launching it from the Linux file system was several times slower) and is updated together with the WSL arduino-cli.
+- (JA) WSL では、Upload / Monitor / ボード一覧に使う Windows 版 `arduino-cli.exe` も拡張機能が管理するようにしました。Linux のファイルシステムから起動すると数倍遅いため、Windows 側の `%LOCALAPPDATA%\arduino-cli-wrapper\arduino-cli\` に置き、WSL 側の arduino-cli と同様に更新します。
 - (EN) arduino-cli is now downloaded and managed by the extension. When `arduino-cli-wrapper.path` is empty (the new default), the latest official release is downloaded on first start, verified against the published SHA-256 checksums, and checked for updates once a day (`arduino-cli-wrapper.cliAutoUpdate`, or "Arduino CLI: Update arduino-cli"). Data directories are unchanged, so installed cores and libraries are reused. Set `arduino-cli-wrapper.path` to keep using your own arduino-cli.
 - (JA) arduino-cli を拡張機能がダウンロードして管理するようにしました。`arduino-cli-wrapper.path` が空欄（新しい既定）なら、初回起動時に最新の公式リリースをダウンロードし、公開されている SHA-256 で検証したうえで使い、1 日 1 回更新を確認します（`arduino-cli-wrapper.cliAutoUpdate`、または「Arduino CLI: arduino-cli を更新」）。データの保存先は変わらないため、インストール済みのコアやライブラリはそのまま使えます。自分の arduino-cli を使い続ける場合は `arduino-cli-wrapper.path` を設定してください。
 - (EN) Removed the Wokwi integration (`wokwi: true` profiles, `.wokwi/<profile>/` generation and the "Run in Wokwi" command). Existing `.wokwi/` folders are left untouched; use the Wokwi extension directly if needed.
