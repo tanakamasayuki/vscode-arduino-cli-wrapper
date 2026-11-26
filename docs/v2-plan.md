@@ -215,6 +215,24 @@ html/                   // Webview(必要に応じて分割)
 - P1(自動ダウンロード)は単独で価値があり、リスクも低いので、v1.11 として先に出すこともできます。
 - P3(分割)は gRPC 化より前に行います。差分レビューの負担を減らすためです。
 
+### 5.0 進捗(2026-11-26 時点)
+
+| フェーズ | 状態 | 内容 |
+| --- | --- | --- |
+| P1 | 完了 | 管理する CLI(Linux / Windows / macOS、WSL の Windows 側 exe を含む)、1 日 1 回の更新、同じ版の proto.zip の取得 |
+| P2 | 完了 | `src/cli/`(proto / daemon / client / service)。daemon は初回利用時に起動し、異常終了時は再起動(1 分に 3 回で停止)。設定 `useDaemon` で無効化できる |
+| P3 | 一部完了 | メッセージ(`src/i18n/`)、map 解析・モニター設定(`src/features/`)、インストーラー(`src/cli/`)を分離。extension.js は 14,100 行 → 13,200 行。`ArduinoBackend` の抽象化は作らず、gRPC を先に試して使えなければ CLI へ戻る方式に統一した |
+| P4 | 完了 | ボード一覧、インデックス更新、ディレクトリ取得、モニター設定、Command Center のコア・ライブラリ(一覧・インストール・アンインストール)。表示目的の素通しコマンド(List Boards など)は CLI のまま |
+| P5 | 完了 | Compile(--json / --show-properties も CLI と同じ出力に変換)、Upload(ポート解決も CLI と同じ手順)、Build Check、Inspector、プロパティ取得。sketch.yaml の変更時はプロファイルのインスタンスを破棄 |
+| P6 | 一部完了 | Monitor は gRPC + 疑似ターミナル(接続中の設定変更に対応)。**Debug は `GetDebugConfig` に置き換えず**、gRPC 経由のプロパティ取得で動かす(実機で確認できないまま約 540 行を書き換えるのは危険なため) |
+| P7 | 一部完了 | README / CHANGELOG(日英)を更新。リリース(版番号)は未実施 |
+
+**残っている作業**
+- extension.js のさらなる分割(Webview 連携、各コマンド、ツリー表示など)
+- Debug の `GetDebugConfig` 化(実機での確認と合わせて)
+- 実機の VS Code での確認(ビルド・書き込み・モニター・WSL)
+- 優先度低: コアが提供するライブラリの検出(7 章)
+
 ### 5.1 テスト方針
 
 - 単体テスト: `ArduinoBackend` をモックし、各機能を検証する(今の vm 方式は分割後に `require` 方式へ移す)。
@@ -281,6 +299,7 @@ html/                   // Webview(必要に応じて分割)
   - The Inspector map parser returns 0 entries for lld maps.
   - Debug points objdump at a non-existent `<prefix>-objdump`; it should fall back to `llvm-objdump`.
   - Both fixes are independent of gRPC and can ship in v1.
+- **Progress (2026-11-26):** P1, P2, P4, P5 done; P3, P6, P7 partly done (see 5.0). Debug keeps the property-based flow (now via gRPC) rather than GetDebugConfig until it can be verified on hardware.
 - **Plan:** P0 decisions → P1 CLI installer (can ship as v1.11) → P2 daemon foundation → P3 split into `src/` with an `ArduinoBackend` abstraction → P4 read-only ops → P5 build/upload → P6 monitor/debug → P7 pruning and v2.0.0.
 - **Pruning (decided 2026-11-26 after a local usage survey of ~1,600 sketches):**
   - Only the Wokwi integration is removed (done in v1, `7b47972`).
