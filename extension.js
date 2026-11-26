@@ -4766,7 +4766,10 @@ async function commandUploadData() {
 
     let propsText = '';
     try {
-      await new Promise((resolve, reject) => {
+      const viaGrpc = await runCompileArgsViaGrpc(propsArgs, { onErr: (text) => channel.append(text) });
+      if (viaGrpc && viaGrpc.code !== 0) throw new Error(`show-properties exit ${viaGrpc.code}`);
+      if (viaGrpc) propsText = viaGrpc.stdout;
+      else await new Promise((resolve, reject) => {
         const child = cp.spawn(exe, propsArgs, { shell: false, cwd: sketchDir });
         const wasCancelled = trackChildCancellation(child);
         child.stdout.on('data', d => { propsText += d.toString(); });
@@ -5220,7 +5223,9 @@ async function resolveCompileProperties(exe, baseArgs, originalArgs, sketchDir, 
     const finalArgs = [...base, ...propArgs];
     let text = '';
     try {
-      text = await new Promise((resolve, reject) => {
+      const viaGrpc = await runCompileArgsViaGrpc(finalArgs);
+      if (viaGrpc && viaGrpc.code !== 0) throw new Error(`show-properties exit ${viaGrpc.code}`);
+      text = viaGrpc ? viaGrpc.stdout : await new Promise((resolve, reject) => {
         let out = '';
         const child = cp.spawn(exe, finalArgs, { shell: false, cwd: sketchDir });
         const wasCancelled = trackChildCancellation(child);
@@ -8332,6 +8337,8 @@ async function runBuildCheckCompile(exe, sketchDir, profile) {
   channel.appendLine(ANSI.cyan + '$ ' + displayExe + ' ' + args.map(quoteArg).join(' ') + ANSI.reset);
   channel.appendLine(ANSI.dim + '(cwd: ' + sketchDir + ')' + ANSI.reset);
   const startTime = Date.now();
+  const viaGrpc = await runCompileArgsViaGrpc(args);
+  if (viaGrpc) return { code: viaGrpc.code, stdout: viaGrpc.stdout, stderr: viaGrpc.stderr, durationMs: Date.now() - startTime };
   return new Promise((resolve, reject) => {
     const child = cp.spawn(exe, args, { cwd: sketchDir, shell: false });
     const wasCancelled = trackChildCancellation(child);
@@ -12753,7 +12760,12 @@ async function runInspectorAnalysis({ sketchDir, profile, inoPath, clean }) {
   let stdout = '';
   let stderr = '';
   let outputFlushed = false;
-  const code = await new Promise((resolve, reject) => {
+  const viaGrpc = await runCompileArgsViaGrpc(finalArgs);
+  if (viaGrpc) {
+    stdout = viaGrpc.stdout;
+    stderr = viaGrpc.stderr;
+  }
+  const code = viaGrpc ? viaGrpc.code : await new Promise((resolve, reject) => {
     const child = cp.spawn(exe, finalArgs, { cwd: sketchDir, shell: false });
     const wasCancelled = trackChildCancellation(child);
     child.stdout.on('data', (d) => {
@@ -13690,7 +13702,9 @@ async function getShowProperties(sketchDir) {
   }
   args.push(sketchDir);
   let out = '';
-  await new Promise((resolve, reject) => {
+  const viaGrpc = await runCompileArgsViaGrpc(args);
+  if (viaGrpc) out = viaGrpc.stdout; // non-zero exits are tolerated like the CLI path below
+  if (!viaGrpc) await new Promise((resolve, reject) => {
     const child = cp.spawn(exe, args, { shell: false, cwd: sketchDir });
     const wasCancelled = trackChildCancellation(child);
     child.stdout.on('data', d => { out += d.toString(); });

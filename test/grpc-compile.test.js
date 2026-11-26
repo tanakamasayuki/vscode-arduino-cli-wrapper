@@ -151,3 +151,16 @@ test('runCompileArgsViaGrpc reloads instances once when the daemon asks for it',
   assert.equal(svc.reloads, 1);
   assert.equal(calls, 2);
 });
+
+test('build properties are read over gRPC by the --show-properties helpers', async () => {
+  const context = loadExtension();
+  const seen = [];
+  context.runCompileArgsViaGrpc = async (args) => { seen.push(args.join(' ')); return { code: 0, stdout: 'build.path=/b\nruntime.platform.path=/p\n', stderr: '' }; };
+  context.ensureCliReady = async () => true;
+  context.readSketchYamlInfo = async () => ({ profiles: ['dev'], defaultProfile: 'dev' });
+  context.getConfig = () => ({ exe: 'arduino-cli', extra: [], localBuildPath: false });
+  const props = await context.getShowProperties('/s');
+  assert.equal(props['build.path'], '/b');
+  assert.equal(props['runtime.platform.path'], '/p');
+  assert.deepEqual(seen, ['compile --profile dev --show-properties /s']);
+});
