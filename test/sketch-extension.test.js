@@ -189,6 +189,8 @@ test('CLI configuration resolves default directories and honors configured invoc
   const spawn = cp.spawn;
   f.context.getConfig = () => ({ exe: '/custom/arduino-cli', extra: ['--config-file', '/custom/cli.yaml'] });
   f.context.trackChildCancellation = () => () => false;
+  // Daemon unavailable: the CLI fallback must honor the configured invocation.
+  f.context.getArduinoService = () => ({ getClient: async () => { throw new Error('daemon unavailable'); } });
   cp.spawn = (exe, args) => {
     calls.push({ exe, args });
     const child = new EventEmitter();
@@ -211,6 +213,24 @@ test('CLI configuration resolves default directories and honors configured invoc
       assert.equal(call.args.at(-1), '--json');
     }
   } finally { cp.spawn = spawn; }
+});
+
+test('CLI directories are read over gRPC when the daemon is available', async () => {
+  const f = await extension();
+  const keys = [];
+  f.context.getConfig = () => ({ exe: 'arduino-cli', extra: [] });
+  f.context.getArduinoService = () => ({
+    getClient: async () => ({
+      unary: async (method, req) => {
+        keys.push(`${method}:${req.key}:${req.valueFormat}`);
+        return { encodedValue: JSON.stringify(req.key === 'directories.data' ? '/grpc/data' : '/grpc/user') };
+      }
+    })
+  });
+  const dirs = await f.resolveConfigDirs();
+  assert.equal(dirs.dataDir, '/grpc/data');
+  assert.equal(dirs.userDir, '/grpc/user');
+  assert.deepEqual(keys.sort(), ['settingsGetValue:directories.data:json', 'settingsGetValue:directories.user:json']);
 });
 
 test('CLI directory lookup keeps the data directory when user directory lookup fails', async () => {
