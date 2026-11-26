@@ -203,7 +203,7 @@ html/                   // Webview(必要に応じて分割)
 | フェーズ | 内容 | 完了条件 |
 | --- | --- | --- |
 | P0 準備 | v1 の保守ライン(タグ `v1.10.x`)を決める。機能整理案と D1〜D5 を確定。v2 で残す機能の受け入れテスト項目を作る | 整理一覧が確定 |
-| P1 CLI 管理 | installer(ダウンロード・SHA-256 検証・展開・更新通知)。設定 `path` が空なら管理する CLI を使う。v1 の spawn 方式のままでも使える形で先に入れる | **P1a 実装済み(2026-11-26):** `cli-installer.js`、設定 `path` の既定を空欄に、`cliAutoUpdate`、コマンド「arduino-cli を更新」。Linux / Windows の実配布物で取得・検証・展開・実行を確認。**P1b 未着手:** WSL から使う Windows 側 `arduino-cli.exe` の管理 |
+| P1 CLI 管理 | installer(ダウンロード・SHA-256 検証・展開・更新通知)。設定 `path` が空なら管理する CLI を使う。v1 の spawn 方式のままでも使える形で先に入れる | **P1a 実装済み(2026-11-26):** `cli-installer.js`、設定 `path` の既定を空欄に、`cliAutoUpdate`、コマンド「arduino-cli を更新」。Linux / Windows の実配布物で取得・検証・展開・実行を確認。**P1b 実装済み:** WSL から使う Windows 側 `arduino-cli.exe` を `%LOCALAPPDATA%\arduino-cli-wrapper\arduino-cli\` で管理(Linux のファイルシステムから起動すると 3〜5 秒、Windows 側なら約 0.5 秒) |
 | P2 daemon 基盤 | daemon の起動・監視・再起動、Create / Init(プロファイル別インスタンスのキャッシュ)、インデックス更新と進捗表示、エラー表示、Output へのログ | 統合テスト: 実 daemon で Version / Init |
 | P3 構成分割 | `extension.js` を `src/` へ分割(動作は変えない)。i18n の分離。`ArduinoBackend` の導入(最初は exe 版だけ) | 既存のテストがすべて通る |
 | P4 読み取り系の移行 | ボード一覧(`BoardListWatch`)、listall / details、モニター設定、コア・ライブラリの検索と一覧、config | Command Center と Examples が gRPC で動く |
