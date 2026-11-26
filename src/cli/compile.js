@@ -129,13 +129,21 @@ function cliStdoutFor(parsed, { out = '', err = '', result = null, success = tru
  * @returns {Promise<{result: object|null, out: string, err: string}>} rejects with the gRPC error
  *   (its `out`/`err` properties hold what was printed before the failure).
  */
-async function streamCompile(client, request, { onOut, onErr, onProgress, signal } = {}) {
+async function streamCompile(client, request, options = {}) {
+  return streamOutputCall(client, 'compile', request, options);
+}
+
+/**
+ * Stream any RPC whose responses carry out_stream / err_stream / progress / result
+ * (Compile, Upload, BurnBootloader, ...).
+ */
+async function streamOutputCall(client, method, request, { onOut, onErr, onProgress, signal } = {}) {
   let out = '';
   let err = '';
   let result = null;
   const decode = (buf) => (Buffer.isBuffer(buf) ? buf.toString('utf8') : String(buf || ''));
   try {
-    await client.serverStream('compile', request, {
+    await client.serverStream(method, request, {
       signal,
       onData: (msg) => {
         if (!msg) return;
@@ -161,4 +169,4 @@ function needsReinitialization(err) {
   return /needs to be reinitiali[sz]ed/i.test(String(err.message || ''));
 }
 
-module.exports = { parseCompileArgs, buildCompileRequest, builderResultToCli, cliStdoutFor, streamCompile, needsReinitialization };
+module.exports = { parseCompileArgs, buildCompileRequest, builderResultToCli, cliStdoutFor, streamCompile, streamOutputCall, needsReinitialization };

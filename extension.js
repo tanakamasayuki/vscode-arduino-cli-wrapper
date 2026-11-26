@@ -9,6 +9,7 @@ const arduinoProto = require('./src/cli/proto');
 const grpcConvert = require('./src/cli/convert');
 const grpcProgress = require('./src/cli/progress');
 const grpcCompile = require('./src/cli/compile');
+const grpcUpload = require('./src/cli/upload');
 const YAML = require('yaml');
 const cp = require('child_process');
 const fs = require('fs');
@@ -4106,6 +4107,7 @@ async function commandUpload() {
       compileArgs,
       buildProfile: selectedProfile,
       buildFqbn: resolvedFqbn,
+      buildPath: compileResult && compileResult.buildPath ? compileResult.buildPath : '',
       yamlInfo,
       cfg
     };
@@ -5842,7 +5844,7 @@ async function compileWithIntelliSense(sketchDir, args, opts = {}) {
       channel.appendLine(`[warn] ${err.message}`);
     }
     if (code === 0) {
-      return { code, stdout: stdoutBuffer, stderr: stderrBuffer, durationMs };
+      return { code, stdout: stdoutBuffer, stderr: stderrBuffer, durationMs, buildPath };
     }
     const err = new Error(`arduino-cli exited with code ${code}`);
     err.code = code;
@@ -6092,8 +6094,9 @@ async function performUploadWithPortStrategy(params) {
   const buildProfile = params.buildProfile || '';
   const buildFqbn = params.buildFqbn || '';
 
-  let buildPath = '';
-  if (cfg.localBuildPath) {
+  // The compile step reports its build path; otherwise resolve it like before.
+  let buildPath = params.buildPath || '';
+  if (!buildPath && cfg.localBuildPath) {
     try {
       buildPath = await ensureLocalBuildPath(sketchDir, buildProfile, buildFqbn);
     } catch (_) {
@@ -6170,7 +6173,69 @@ async function performUploadWithPortStrategy(params) {
     linuxArgs.push('--input-dir', buildPath);
     displayLinuxArgs.push('--input-dir', buildPath);
   }
+  const viaGrpc = await runUploadArgsViaGrpc([...(Array.isArray(cfg.extra) ? cfg.extra : []), ...linuxArgs], { displayArgs: displayLinuxArgs });
+  if (viaGrpc) {
+    if (viaGrpc.code !== 0) throw new Error(`arduino-cli exited with code ${viaGrpc.code}`);
+    return;
+  }
   await runCli(linuxArgs, { cwd: sketchDir, forceSpawn: true, logArgs: displayLinuxArgs });
+}
+
+/**
+ * Run a CLI-style upload argument list over gRPC, printing to the output
+ * channel like runCli (displayArgs hide secrets such as the OTA password).
+ * Returns null when gRPC cannot be used, otherwise {code} (1 on failure).
+ */
+async function runUploadArgsViaGrpc(finalArgs, { displayArgs } = {}) {
+  const parsed = grpcUpload.parseUploadArgs(finalArgs);
+  if (!parsed.ok) return null;
+  const service = getArduinoService();
+  const channel = getOutput();
+  const selector = parsed.profile ? { profile: parsed.profile, sketchPath: parsed.sketchPath } : {};
+  let client;
+  let entry;
+  try {
+    client = await service.getClient();
+    entry = await service.getInstance(selector);
+  } catch (err) {
+    channel.appendLine(t('daemonFallback', { op: 'upload', msg: err && err.message ? err.message : String(err) }));
+    return null;
+  }
+  channel.show();
+  channel.appendLine(`${ANSI.cyan}$ arduino-cli ${(displayArgs || finalArgs).map(quoteArg).join(' ')} (gRPC)${ANSI.reset}`);
+  const token = notificationProgressToken;
+  const controller = new AbortController();
+  let cancelDisposable;
+  if (token && typeof token.onCancellationRequested === 'function') {
+    if (token.isCancellationRequested) controller.abort();
+    else cancelDisposable = token.onCancellationRequested(() => controller.abort());
+  }
+  try {
+    const port = await grpcUpload.resolveUploadPort(parsed, entry.profile, async (address, protocol) => {
+      try {
+        const list = await client.unary('boardList', { instance: entry.instance, timeout: '1000' });
+        return grpcUpload.findPortInBoardList(list, address, protocol);
+      } catch (_) {
+        return null;
+      }
+    });
+    const request = grpcUpload.buildUploadRequest(parsed, { instance: entry.instance, profile: entry.profile, port });
+    const write = (text) => channel.append(text);
+    await grpcCompile.streamOutputCall(client, 'upload', request, { onOut: write, onErr: write, signal: controller.signal });
+    channel.appendLine(`${ANSI.bold}${ANSI.green}[exit 0]${ANSI.reset}`);
+    return { code: 0 };
+  } catch (err) {
+    if (controller.signal.aborted) throw createCancellationError();
+    if (isDaemonUnavailableError(err) && !err.out && !err.err) {
+      channel.appendLine(t('daemonFallback', { op: 'upload', msg: err && err.message ? err.message : String(err) }));
+      return null;
+    }
+    channel.appendLine(`Error during Upload: ${err && err.message ? err.message : String(err)}`);
+    channel.appendLine(`${ANSI.bold}${ANSI.green}[exit 1]${ANSI.reset}`);
+    return { code: 1 };
+  } finally {
+    if (cancelDisposable && typeof cancelDisposable.dispose === 'function') cancelDisposable.dispose();
+  }
 }
 
 function updateCompileDiagnosticsFromStderr(stderrText, options = {}) {
@@ -7420,12 +7485,14 @@ async function runUploadFor(sketchDir, profile) {
   if (port) uArgs.push('-p', port);
   cArgs.push(sketchDir);
   const opts = profile ? { profileName: profile } : { fqbn: resolvedFqbn };
+  let compiledBuildPath = '';
   try {
     if (noPortSelected) {
       channel.appendLine(t('uploadNoSerialInfo'));
     }
     const result = await compileWithIntelliSense(sketchDir, cArgs, opts);
     if (progressWasAborted(result)) return;
+    if (result && result.buildPath) compiledBuildPath = result.buildPath;
     if (result && typeof result.durationMs === 'number') {
       channel.appendLine(t('compileDurationGeneric', {
         label: 'upload',
@@ -7455,6 +7522,7 @@ async function runUploadFor(sketchDir, profile) {
     compileArgs: cArgs,
     buildProfile: profile,
     buildFqbn: resolvedFqbn,
+    buildPath: compiledBuildPath,
     cfg,
     yamlInfo
   };
