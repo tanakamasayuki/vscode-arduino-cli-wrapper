@@ -160,6 +160,28 @@ class ArduinoService extends EventEmitter {
     }
   }
 
+  /**
+   * Forget cached instances (e.g. profile instances after sketch.yaml changed)
+   * and destroy them on the daemon. `filter(key)` selects keys ('profile|sketchPath', '|' = default).
+   */
+  async forgetInstances(filter = () => true) {
+    const client = this.client;
+    const victims = [];
+    for (const [key, pending] of this.instances) {
+      if (!filter(key)) continue;
+      this.instances.delete(key);
+      victims.push(pending);
+    }
+    if (!client) return victims.length;
+    for (const pending of victims) {
+      try {
+        const entry = await pending;
+        await client.unary('destroy', { instance: entry.instance }, { timeoutMs: 10000 });
+      } catch (_) { /* already gone */ }
+    }
+    return victims.length;
+  }
+
   /** Stop the daemon (instances die with it). */
   async stop() {
     const daemon = this.daemon;

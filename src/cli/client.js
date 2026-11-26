@@ -12,6 +12,14 @@ function toGrpcError(err, method) {
   wrapped.code = err.code;
   wrapped.method = method;
   wrapped.grpc = true;
+  // Serialized google.rpc.Status details (type URLs identify typed errors such as
+  // InstanceNeedsReinitializationError independently of the localized message).
+  try {
+    const details = err.metadata && typeof err.metadata.get === 'function' ? err.metadata.get('grpc-status-details-bin') : [];
+    wrapped.statusDetails = Buffer.concat((details || []).map(d => (Buffer.isBuffer(d) ? d : Buffer.from(String(d))))).toString('latin1');
+  } catch (_) {
+    wrapped.statusDetails = '';
+  }
   return wrapped;
 }
 

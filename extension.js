@@ -8,6 +8,7 @@ const { ArduinoService } = require('./src/cli/service');
 const arduinoProto = require('./src/cli/proto');
 const grpcConvert = require('./src/cli/convert');
 const grpcProgress = require('./src/cli/progress');
+const grpcCompile = require('./src/cli/compile');
 const YAML = require('yaml');
 const cp = require('child_process');
 const fs = require('fs');
@@ -258,6 +259,7 @@ const MSG = {
     cliCheckOk: '[cli] OK: arduino-cli {version}',
     cliCheckFail: '[cli] Failed to run arduino-cli. Please configure arduino-cli-wrapper.path or install arduino-cli.',
     indexUpdateFailed: 'Some package/library indexes could not be downloaded. Check the URLs above and your network.',
+    compileViaDaemon: '(compiling via arduino-cli daemon)',
     daemonFallback: '[daemon] {op} via gRPC failed ({msg}); running the CLI instead.',
     daemonExited: '[daemon] arduino-cli daemon exited unexpectedly ({code}); it restarts on the next request.',
     cliManagedProtoFail: '[cli] Could not download gRPC definitions for arduino-cli {version} ({msg}); using the bundled ones.',
@@ -1002,6 +1004,7 @@ const MSG = {
     cliCheckOk: '[cli] OK: arduino-cli {version}',
     cliCheckFail: '[cli] arduino-cli の実行に失敗しました。arduino-cli のインストールまたは設定 (arduino-cli-wrapper.path) を行ってください。',
     indexUpdateFailed: '一部のパッケージ／ライブラリのインデックスを取得できませんでした。上記の URL とネットワークを確認してください。',
+    compileViaDaemon: '(arduino-cli daemon でビルドしています)',
     daemonFallback: '[daemon] gRPC での {op} に失敗しました ({msg})。CLI で実行します。',
     daemonExited: '[daemon] arduino-cli daemon が予期せず終了しました ({code})。次の要求で再起動します。',
     cliManagedProtoFail: '[cli] arduino-cli {version} の gRPC 定義を取得できませんでした ({msg})。同梱の定義を使います。',
@@ -3533,6 +3536,15 @@ async function runPackageOperation({ grpcMethod, request, cliArgs }) {
   }
 }
 
+/**
+ * The daemon reads arduino-cli.yaml only at startup; stop it after the config
+ * file was edited through the CLI so the next request starts with the new settings.
+ */
+async function restartDaemonAfterConfigChange() {
+  if (!arduinoService) return;
+  try { await arduinoService.stop(); } catch (_) { /* restarted on next use anyway */ }
+}
+
 /** Split `package:arch` into PlatformInstall/Uninstall request fields. */
 function splitPlatformId(id) {
   const [platformPackage = '', architecture = ''] = String(id || '').split(':');
@@ -5776,14 +5788,70 @@ async function compileWithIntelliSense(sketchDir, args, opts = {}) {
   term.write(`${ANSI.cyan}$ ${displayExe} ${finalArgs.map(quoteArg).join(' ')}${ANSI.reset}\r\n`);
   term.write(`${ANSI.dim}(cwd: ${sketchDir})${ANSI.reset}\r\n`);
 
-  const runCompile = () => new Promise((resolve, reject) => {
+  const writeToTerminal = (raw) => {
+    term.write(String(raw).replace(/\r?\n/g, '\r\n'));
+  };
+
+  // Shared post-processing for the gRPC and the CLI path: diagnostics,
+  // compile_commands.json and the result/error object callers expect.
+  const finishCompile = async (code, stdoutBuffer, stderrBuffer, knownBuildPath = '') => {
+    const durationMs = Date.now() - startTime;
+    term.write(`\r\n${ANSI.bold}${(code === 0 ? ANSI.green : ANSI.red)}[exit ${code}]${ANSI.reset}\r\n`);
+    let diagSummary = { files: 0, diagnostics: 0 };
+    try {
+      const result = updateCompileDiagnosticsFromStderr(stderrBuffer, {
+        cwd: sketchDir,
+        skipWarningsOutsideWorkspace: workspaceWarningsOnly,
+        allowOutsideDiagnostics: !workspaceWarningsOnly
+      });
+      if (result && typeof result === 'object') {
+        diagSummary = result;
+      }
+    } catch (err) {
+      channel.appendLine(`[warn] Failed to parse diagnostics: ${err.message}`);
+    }
+    if (diagSummary.diagnostics > 0) {
+      try {
+        await vscode.commands.executeCommand('workbench.actions.view.problems');
+      } catch (_) { }
+    }
+
+    let buildPath = localBuildPath || knownBuildPath;
+    let compileCommandCount = -1;
+    try {
+      await ensureCompileCommandsSetting(sketchDir);
+      if (!buildPath) {
+        buildPath = await detectBuildPathForCompile(exe, baseArgs, originalArgs, sketchDir);
+      }
+      if (!buildPath) {
+        channel.appendLine(t('compileCommandsBuildPathMissing'));
+      } else {
+        compileCommandCount = await updateCompileCommandsFromBuild(sketchDir, buildPath);
+        if (compileCommandCount > 0) {
+          channel.appendLine(t('compileCommandsUpdated', { count: compileCommandCount }));
+        } else if (compileCommandCount === 0) {
+          channel.appendLine(t('compileCommandsNoInoEntries'));
+        }
+      }
+    } catch (err) {
+      channel.appendLine(`[warn] ${err.message}`);
+    }
+    if (code === 0) {
+      return { code, stdout: stdoutBuffer, stderr: stderrBuffer, durationMs };
+    }
+    const err = new Error(`arduino-cli exited with code ${code}`);
+    err.code = code;
+    err.stdout = stdoutBuffer;
+    err.stderr = stderrBuffer;
+    err.durationMs = durationMs;
+    throw err;
+  };
+
+  const runCompileViaCli = () => new Promise((resolve, reject) => {
     const child = cp.spawn(exe, finalArgs, { cwd: sketchDir, shell: false });
     const wasCancelled = trackChildCancellation(child);
     let stderrBuffer = '';
     let stdoutBuffer = '';
-    const writeToTerminal = (raw) => {
-      term.write(raw.replace(/\r?\n/g, '\r\n'));
-    };
     child.stdout.on('data', (chunk) => {
       const raw = chunk.toString();
       stdoutBuffer += raw;
@@ -5805,65 +5873,20 @@ async function compileWithIntelliSense(sketchDir, args, opts = {}) {
       channel.appendLine(`[error] ${err.message}`);
       reject(err);
     });
-    child.on('close', async (code) => {
+    child.on('close', (code) => {
       if (wasCancelled()) {
         reject(createCancellationError());
         return;
       }
-      const durationMs = Date.now() - startTime;
-      term.write(`\r\n${ANSI.bold}${(code === 0 ? ANSI.green : ANSI.red)}[exit ${code}]${ANSI.reset}\r\n`);
-      let diagSummary = { files: 0, diagnostics: 0 };
-      try {
-        const result = updateCompileDiagnosticsFromStderr(stderrBuffer, {
-          cwd: sketchDir,
-          skipWarningsOutsideWorkspace: workspaceWarningsOnly,
-          allowOutsideDiagnostics: !workspaceWarningsOnly
-        });
-        if (result && typeof result === 'object') {
-          diagSummary = result;
-        }
-      } catch (err) {
-        channel.appendLine(`[warn] Failed to parse diagnostics: ${err.message}`);
-      }
-      if (diagSummary.diagnostics > 0) {
-        try {
-          await vscode.commands.executeCommand('workbench.actions.view.problems');
-        } catch (_) { }
-      }
-
-      let buildPath = localBuildPath;
-      let compileCommandCount = -1;
-      try {
-        await ensureCompileCommandsSetting(sketchDir);
-        if (!buildPath) {
-          buildPath = await detectBuildPathForCompile(exe, baseArgs, originalArgs, sketchDir);
-        }
-        if (!buildPath) {
-          channel.appendLine(t('compileCommandsBuildPathMissing'));
-        } else {
-          compileCommandCount = await updateCompileCommandsFromBuild(sketchDir, buildPath);
-          if (compileCommandCount > 0) {
-            channel.appendLine(t('compileCommandsUpdated', { count: compileCommandCount }));
-          } else if (compileCommandCount === 0) {
-            channel.appendLine(t('compileCommandsNoInoEntries'));
-          }
-        }
-      } catch (err) {
-        channel.appendLine(`[warn] ${err.message}`);
-      }
-      if (code === 0) {
-        resolve({ code, stdout: stdoutBuffer, stderr: stderrBuffer, durationMs });
-        return;
-      }
-      const err = new Error(`arduino-cli exited with code ${code}`);
-      err.code = code;
-      err.stdout = stdoutBuffer;
-      err.stderr = stderrBuffer;
-      err.durationMs = durationMs;
-      reject(err);
-      return;
+      finishCompile(code, stdoutBuffer, stderrBuffer).then(resolve, reject);
     });
   });
+
+  const runCompile = async () => {
+    const viaGrpc = await runCompileArgsViaGrpc(finalArgs, { onOut: writeToTerminal, onErr: writeToTerminal, onInfo: (line) => writeToTerminal(`${ANSI.dim}${line}${ANSI.reset}\n`) });
+    if (viaGrpc) return finishCompile(viaGrpc.code, viaGrpc.stdout, viaGrpc.stderr, viaGrpc.buildPath);
+    return runCompileViaCli();
+  };
 
   if (opts && opts.skipProgress === true) {
     return runCompile();
@@ -5882,6 +5905,87 @@ async function compileWithIntelliSense(sketchDir, args, opts = {}) {
     return runCompile();
   });
   return progressResult;
+}
+
+/**
+ * Run a CLI-style compile argument list (`[...globalArgs, 'compile', ...]`) over gRPC.
+ * Output is forwarded through onOut/onErr as it arrives; profile Init progress through onInfo.
+ * Returns null when gRPC cannot be used (unsupported flag, daemon unavailable) so the
+ * caller runs the CLI. Otherwise resolves with a CLI-compatible result:
+ * {code, stdout, stderr, buildPath, result}; compile failures give code 1 like the CLI.
+ * Honors cancellation of the active notification progress.
+ */
+async function runCompileArgsViaGrpc(finalArgs, { onOut, onErr, onInfo } = {}) {
+  const parsed = grpcCompile.parseCompileArgs(finalArgs);
+  if (!parsed.ok) return null;
+  const service = getArduinoService();
+  const selector = parsed.profile ? { profile: parsed.profile, sketchPath: parsed.sketchPath } : {};
+  const progressState = {};
+  const onProgress = (p) => {
+    const line = grpcProgress.formatDownloadProgress(p && p.downloadProgress, progressState) || grpcProgress.formatTaskProgress(p && p.taskProgress);
+    if (line && onInfo) onInfo(line);
+  };
+  let client;
+  let entry;
+  try {
+    client = await service.getClient();
+    entry = await service.getInstance(selector, { onProgress });
+  } catch (err) {
+    getOutput().appendLine(t('daemonFallback', { op: 'compile', msg: err && err.message ? err.message : String(err) }));
+    return null;
+  }
+  if (onInfo) {
+    onInfo(t('compileViaDaemon'));
+    for (const message of entry.errors || []) onInfo(message);
+  }
+  const token = notificationProgressToken;
+  const controller = new AbortController();
+  let cancelDisposable;
+  if (token && typeof token.onCancellationRequested === 'function') {
+    if (token.isCancellationRequested) controller.abort();
+    else cancelDisposable = token.onCancellationRequested(() => controller.abort());
+  }
+  const attempt = async (instanceEntry) => {
+    const request = grpcCompile.buildCompileRequest(parsed, { instance: instanceEntry.instance, profileFqbn: instanceEntry.profile && instanceEntry.profile.fqbn });
+    return grpcCompile.streamCompile(client, request, { onOut, onErr, signal: controller.signal });
+  };
+  try {
+    let run;
+    try {
+      run = await attempt(entry);
+    } catch (err) {
+      if (!grpcCompile.needsReinitialization(err)) throw err;
+      // Installs made the instance stale; reload once and retry.
+      await service.reloadInstances();
+      run = await attempt(await service.getInstance(selector, { onProgress }));
+    }
+    return {
+      code: 0,
+      stdout: grpcCompile.cliStdoutFor(parsed, { out: run.out, err: run.err, result: run.result, success: true }),
+      stderr: run.err,
+      buildPath: run.result && run.result.buildPath ? run.result.buildPath : '',
+      result: run.result
+    };
+  } catch (err) {
+    if (controller.signal.aborted) throw createCancellationError();
+    if (isDaemonUnavailableError(err) && !err.out && !err.err) {
+      getOutput().appendLine(t('daemonFallback', { op: 'compile', msg: err && err.message ? err.message : String(err) }));
+      return null;
+    }
+    // Same wording as the CLI so logs and diagnostics look familiar.
+    const message = `Error during build: ${err && err.message ? err.message : String(err)}\n`;
+    if (onErr) onErr(message);
+    const stderr = `${err.err || ''}${message}`;
+    return {
+      code: 1,
+      stdout: grpcCompile.cliStdoutFor(parsed, { out: err.out || '', err: stderr, result: err.result || null, success: false }),
+      stderr,
+      buildPath: err.result && err.result.buildPath ? err.result.buildPath : '',
+      result: err.result || null
+    };
+  } finally {
+    if (cancelDisposable && typeof cancelDisposable.dispose === 'function') cancelDisposable.dispose();
+  }
 }
 
 async function detectBuildPathForCompile(exe, baseArgs, args, sketchDir) {
@@ -6708,6 +6812,17 @@ function activate(context) {
   // Install or refresh the managed arduino-cli in the background when the workspace has sketches;
   // otherwise it is fetched on demand because every command awaits it via ensureCliReady.
   // In WSL the Windows arduino-cli.exe (COM ports) follows sequentially to avoid parallel downloads.
+  // Profile instances are initialized from sketch.yaml; drop them when any sketch.yaml changes.
+  try {
+    const yamlWatcher = vscode.workspace.createFileSystemWatcher('**/sketch.yaml');
+    const dropProfileInstances = () => {
+      if (arduinoService) arduinoService.forgetInstances((key) => key !== '|').catch(() => { });
+    };
+    yamlWatcher.onDidChange(dropProfileInstances);
+    yamlWatcher.onDidCreate(dropProfileInstances);
+    yamlWatcher.onDidDelete(dropProfileInstances);
+    context.subscriptions.push(yamlWatcher);
+  } catch (_) { /* watcher unavailable */ }
   hasInoInWorkspace()
     .then(async (hasIno) => {
       if (!hasIno) return;
@@ -10785,6 +10900,7 @@ async function addCommandCenterUrl(panel, urlValue) {
   panel.webview.postMessage({ type: 'configBusy', value: true });
   try {
     await runCliCaptureOutput(['config', 'add', 'board_manager.additional_urls', value]);
+    await restartDaemonAfterConfigChange();
     const data = await fetchCommandCenterConfigDump();
     panel.webview.postMessage({ type: 'configDump', text: data.text, additionalUrls: data.additionalUrls });
     panel.webview.postMessage({ type: 'status', key: 'add' });
@@ -10831,6 +10947,7 @@ async function removeCommandCenterUrl(panel, urlValue, indexValue) {
     if (!removedByIndex && !removedByValue && lastError) {
       throw lastError;
     }
+    await restartDaemonAfterConfigChange();
     panel.webview.postMessage({ type: 'configDump', text: data.text, additionalUrls: data.additionalUrls });
     if (value && valueStillPresent) {
       const msg = t('commandCenterConfigRemoveFail', { msg: 'URL still present after removal attempt.' });

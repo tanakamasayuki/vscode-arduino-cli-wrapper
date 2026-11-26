@@ -167,3 +167,19 @@ test('changing the executable restarts the daemon', async (t) => {
   await svc.getClient();
   assert.deepEqual(spawned.map(s => s.exe), ['/a/arduino-cli', '/b/arduino-cli']);
 });
+
+test('forgetInstances drops matching instances and destroys them on the daemon', async (t) => {
+  const state = { created: 0, inits: [], destroyed: [] };
+  const handlers = coreHandlers(state);
+  handlers.Destroy = (call, cb) => { state.destroyed.push(call.request.instance.id); cb(null, {}); };
+  const server = await startFakeServer(handlers);
+  t.after(server.close);
+  const svc = new ArduinoService({ resolveExe: () => 'arduino-cli', createDaemon: fakeDaemonFactory(server.address, []) });
+  t.after(() => svc.dispose());
+  const def = await svc.getInstance();
+  const prof = await svc.getInstance({ profile: 'p', sketchPath: '/s' });
+  assert.equal(await svc.forgetInstances(key => key !== '|'), 1);
+  assert.deepEqual(state.destroyed, [prof.instance.id]);
+  assert.equal((await svc.getInstance()).instance.id, def.instance.id);
+  assert.notEqual((await svc.getInstance({ profile: 'p', sketchPath: '/s' })).instance.id, prof.instance.id);
+});
