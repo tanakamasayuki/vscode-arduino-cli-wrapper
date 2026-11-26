@@ -150,8 +150,11 @@ function extractFromTarGz(archive, exeName) {
   throw new Error(`${exeName} not found in archive`);
 }
 
-/** Return the contents of `exeName` from a .zip archive (stored or deflated entries). */
-function extractFromZip(archive, exeName) {
+/**
+ * List the file entries of a .zip archive (stored or deflated).
+ * @returns {{name: string, read: () => Buffer}[]}
+ */
+function listZipEntries(archive) {
   let eocd = -1;
   for (let i = archive.length - 22; i >= Math.max(0, archive.length - 65557); i -= 1) {
     if (archive.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
@@ -159,6 +162,7 @@ function extractFromZip(archive, exeName) {
   if (eocd < 0) throw new Error('Invalid zip archive');
   const count = archive.readUInt16LE(eocd + 10);
   let ptr = archive.readUInt32LE(eocd + 16);
+  const entries = [];
   for (let i = 0; i < count; i += 1) {
     if (archive.readUInt32LE(ptr) !== 0x02014b50) throw new Error('Invalid zip central directory');
     const method = archive.readUInt16LE(ptr + 10);
@@ -167,18 +171,30 @@ function extractFromZip(archive, exeName) {
     const extraLen = archive.readUInt16LE(ptr + 30);
     const commentLen = archive.readUInt16LE(ptr + 32);
     const localOffset = archive.readUInt32LE(ptr + 42);
-    const name = archive.subarray(ptr + 46, ptr + 46 + nameLen).toString('utf8');
+    const name = archive.subarray(ptr + 46, ptr + 46 + nameLen).toString('utf8').replace(/\\/g, '/');
     ptr += 46 + nameLen + extraLen + commentLen;
-    if (path.posix.basename(name.replace(/\\/g, '/')) !== exeName) continue;
-    const localNameLen = archive.readUInt16LE(localOffset + 26);
-    const localExtraLen = archive.readUInt16LE(localOffset + 28);
-    const start = localOffset + 30 + localNameLen + localExtraLen;
-    const data = archive.subarray(start, start + compressedSize);
-    if (method === 0) return Buffer.from(data);
-    if (method === 8) return zlib.inflateRawSync(data);
-    throw new Error(`Unsupported zip compression method ${method}`);
+    if (name.endsWith('/')) continue;
+    entries.push({
+      name,
+      read: () => {
+        const localNameLen = archive.readUInt16LE(localOffset + 26);
+        const localExtraLen = archive.readUInt16LE(localOffset + 28);
+        const start = localOffset + 30 + localNameLen + localExtraLen;
+        const data = archive.subarray(start, start + compressedSize);
+        if (method === 0) return Buffer.from(data);
+        if (method === 8) return zlib.inflateRawSync(data);
+        throw new Error(`Unsupported zip compression method ${method}`);
+      }
+    });
   }
-  throw new Error(`${exeName} not found in archive`);
+  return entries;
+}
+
+/** Return the contents of `exeName` from a .zip archive. */
+function extractFromZip(archive, exeName) {
+  const entry = listZipEntries(archive).find(e => path.posix.basename(e.name) === exeName);
+  if (!entry) throw new Error(`${exeName} not found in archive`);
+  return entry.read();
 }
 
 function extractExecutable(archive, ext, exeName) {
@@ -209,6 +225,42 @@ async function installVersion({ version, target, installRoot, onProgress, reques
   return finalPath;
 }
 
+function buildProtoUrl(version) {
+  return `${RELEASE_BASE}/v${version}/arduino-cli_${version}_proto.zip`;
+}
+
+/**
+ * Download and verify `arduino-cli_<version>_proto.zip` and extract its .proto
+ * files under `<installRoot>/<version>/proto/`.
+ * @returns {Promise<string>} The proto root directory.
+ */
+async function installProto({ version, installRoot, request = httpsRequest }) {
+  if (!version || !installRoot) throw new Error('installProto: missing arguments');
+  const zipName = `arduino-cli_${version}_proto.zip`;
+  const checksums = parseChecksums((await fetchBuffer(buildChecksumsUrl(version), {}, request)).toString('utf8'));
+  const expected = checksums.get(zipName);
+  if (!expected) throw new Error(`No checksum published for ${zipName}`);
+  const archive = await fetchBuffer(buildProtoUrl(version), {}, request);
+  if (crypto.createHash('sha256').update(archive).digest('hex') !== expected) throw new Error(`Checksum mismatch for ${zipName}`);
+  const protoRoot = path.join(installRoot, version, 'proto');
+  const staging = `${protoRoot}.download-${process.pid}`;
+  await fs.promises.rm(staging, { recursive: true, force: true });
+  let count = 0;
+  for (const entry of listZipEntries(archive)) {
+    if (!entry.name.endsWith('.proto')) continue;
+    const rel = path.posix.normalize(entry.name);
+    if (rel.startsWith('..') || path.posix.isAbsolute(rel)) continue; // never write outside the target
+    const dest = path.join(staging, ...rel.split('/'));
+    await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+    await fs.promises.writeFile(dest, entry.read());
+    count += 1;
+  }
+  if (!count) throw new Error(`${zipName} contains no .proto files`);
+  await fs.promises.rm(protoRoot, { recursive: true, force: true });
+  await fs.promises.rename(staging, protoRoot);
+  return protoRoot;
+}
+
 /** Remove installed versions other than `keepVersion`. Errors are ignored (files may be in use). */
 async function removeOtherVersions(installRoot, keepVersion) {
   let entries = [];
@@ -232,5 +284,7 @@ module.exports = {
   resolveLatestVersion,
   extractExecutable,
   installVersion,
+  buildProtoUrl,
+  installProto,
   removeOtherVersions
 };

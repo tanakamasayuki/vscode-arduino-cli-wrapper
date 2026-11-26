@@ -1,10 +1,5 @@
-node_modules/**
-!node_modules/embed-asset-tool/
-!node_modules/embed-asset-tool/**
-!node_modules/arduino-sketch-tool/
-!node_modules/arduino-sketch-tool/**
-!node_modules/yaml/
-!node_modules/yaml/**
+# Production dependencies (package.json "dependencies") are packaged by vsce;
+# devDependencies such as jsdom are excluded automatically.
 test/**
 .vscode
 .git

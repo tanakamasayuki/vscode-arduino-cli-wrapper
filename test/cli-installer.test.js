@@ -150,3 +150,36 @@ test('removeOtherVersions keeps only the requested version', async (t) => {
   assert.deepEqual(fs.readdirSync(root), ['1.6.0']);
   await installer.removeOtherVersions(path.join(root, 'missing'), '1.6.0');
 });
+
+test('installProto verifies proto.zip and extracts only .proto files inside the target', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-installer-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const zip = makeZip({
+    'cc/arduino/cli/commands/v1/commands.proto': Buffer.from('syntax = "proto3";'),
+    'google/rpc/status.proto': Buffer.from('syntax = "proto3";'),
+    'README.md': Buffer.from('ignored'),
+    '../escape.proto': Buffer.from('must not be written')
+  });
+  const request = async (url) => {
+    if (url === installer.buildChecksumsUrl('1.6.0')) return { status: 200, headers: {}, body: Buffer.from(`${sha256(zip)}  arduino-cli_1.6.0_proto.zip\n`) };
+    if (url === installer.buildProtoUrl('1.6.0')) return { status: 200, headers: {}, body: zip };
+    return { status: 404, headers: {}, body: Buffer.alloc(0) };
+  };
+  const protoRoot = await installer.installProto({ version: '1.6.0', installRoot: root, request });
+  assert.equal(protoRoot, path.join(root, '1.6.0', 'proto'));
+  assert.ok(fs.existsSync(path.join(protoRoot, 'cc', 'arduino', 'cli', 'commands', 'v1', 'commands.proto')));
+  assert.ok(fs.existsSync(path.join(protoRoot, 'google', 'rpc', 'status.proto')));
+  assert.equal(fs.existsSync(path.join(protoRoot, 'README.md')), false);
+  assert.equal(fs.existsSync(path.join(root, '1.6.0', 'escape.proto')), false);
+  assert.equal(fs.existsSync(path.join(root, 'escape.proto')), false);
+});
+
+test('installProto rejects a proto.zip with a wrong checksum', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-installer-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const zip = makeZip({ 'a.proto': Buffer.from('x') });
+  const request = async (url) => (url === installer.buildChecksumsUrl('1.6.0')
+    ? { status: 200, headers: {}, body: Buffer.from(`${'0'.repeat(64)}  arduino-cli_1.6.0_proto.zip\n`) }
+    : { status: 200, headers: {}, body: zip });
+  await assert.rejects(installer.installProto({ version: '1.6.0', installRoot: root, request }), /Checksum mismatch/);
+});
