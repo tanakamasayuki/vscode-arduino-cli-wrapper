@@ -360,6 +360,6 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "check": "node --check extension.js && node --check sketch-tool-adapter.js && node --check sketch-document.js && node --check cli-installer.js && node --check src/cli/proto.js && node --check src/cli/daemon.js && node --check src/cli/client.js && node --check src/cli/service.js && node --check src/cli/convert.js && npm test"
+    "check": "node --check extension.js && node --check sketch-tool-adapter.js && node --check sketch-document.js && node --check cli-installer.js && node --check src/cli/proto.js && node --check src/cli/daemon.js && node --check src/cli/client.js && node --check src/cli/service.js && node --check src/cli/convert.js && node --check src/cli/progress.js && npm test"
   }
 }

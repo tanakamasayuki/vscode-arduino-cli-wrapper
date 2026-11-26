@@ -7,6 +7,7 @@ const cliInstaller = require('./cli-installer');
 const { ArduinoService } = require('./src/cli/service');
 const arduinoProto = require('./src/cli/proto');
 const grpcConvert = require('./src/cli/convert');
+const grpcProgress = require('./src/cli/progress');
 const YAML = require('yaml');
 const cp = require('child_process');
 const fs = require('fs');
@@ -256,6 +257,8 @@ const MSG = {
     cliCheckStart: '[cli] Checking arduino-cli…',
     cliCheckOk: '[cli] OK: arduino-cli {version}',
     cliCheckFail: '[cli] Failed to run arduino-cli. Please configure arduino-cli-wrapper.path or install arduino-cli.',
+    indexUpdateFailed: 'Some package/library indexes could not be downloaded. Check the URLs above and your network.',
+    daemonFallback: '[daemon] {op} via gRPC failed ({msg}); running the CLI instead.',
     daemonExited: '[daemon] arduino-cli daemon exited unexpectedly ({code}); it restarts on the next request.',
     cliManagedProtoFail: '[cli] Could not download gRPC definitions for arduino-cli {version} ({msg}); using the bundled ones.',
     cliManagedUnsupported: '[cli] Automatic download is not available for {platform}. Install arduino-cli manually and set arduino-cli-wrapper.path.',
@@ -998,6 +1001,8 @@ const MSG = {
     cliCheckStart: '[cli] arduino-cli を確認中…',
     cliCheckOk: '[cli] OK: arduino-cli {version}',
     cliCheckFail: '[cli] arduino-cli の実行に失敗しました。arduino-cli のインストールまたは設定 (arduino-cli-wrapper.path) を行ってください。',
+    indexUpdateFailed: '一部のパッケージ／ライブラリのインデックスを取得できませんでした。上記の URL とネットワークを確認してください。',
+    daemonFallback: '[daemon] gRPC での {op} に失敗しました ({msg})。CLI で実行します。',
     daemonExited: '[daemon] arduino-cli daemon が予期せず終了しました ({code})。次の要求で再起動します。',
     cliManagedProtoFail: '[cli] arduino-cli {version} の gRPC 定義を取得できませんでした ({msg})。同梱の定義を使います。',
     cliManagedUnsupported: '[cli] {platform} では自動ダウンロードを利用できません。arduino-cli を手動でインストールし、arduino-cli-wrapper.path を設定してください。',
@@ -3229,26 +3234,36 @@ async function pickInoFromWorkspace() {
  */
 async function listConnectedBoards() {
   const channel = getOutput();
-  let jsonText;
-  try {
-    const cfg = getConfig();
-    const exe = cfg.exe || 'arduino-cli';
-    const baseArgs = Array.isArray(cfg.extra) ? cfg.extra : [];
-    const args = [...baseArgs, 'board', 'list', '--format', 'json'];
-    jsonText = await runCliForJson(exe, args, channel);
-  } catch (e) {
-    showError(e);
-    return [];
-  }
-
   let boards;
+  let parsed = null;
   try {
-    const parsed = JSON.parse(jsonText);
-    boards = extractBoardsFromParsedList(parsed);
+    // gRPC BoardList (1 s discovery, same as the CLI default).
+    const response = await withDefaultInstance((client, instance) => client.unary('boardList', { instance, timeout: '1000' }));
+    parsed = grpcConvert.boardListToCliJson(response);
   } catch (err) {
-    showError(new Error('Failed to parse board list JSON'));
-    return [];
+    const msg = err && err.message ? err.message : String(err || 'unknown');
+    channel.appendLine(t('daemonFallback', { op: 'board list', msg }));
   }
+  if (!parsed) {
+    let jsonText;
+    try {
+      const cfg = getConfig();
+      const exe = cfg.exe || 'arduino-cli';
+      const baseArgs = Array.isArray(cfg.extra) ? cfg.extra : [];
+      const args = [...baseArgs, 'board', 'list', '--format', 'json'];
+      jsonText = await runCliForJson(exe, args, channel);
+    } catch (e) {
+      showError(e);
+      return [];
+    }
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (err) {
+      showError(new Error('Failed to parse board list JSON'));
+      return [];
+    }
+  }
+  boards = extractBoardsFromParsedList(parsed);
 
   if (_isWslEnv) {
     try {
@@ -3430,7 +3445,16 @@ async function runArduinoCliUpdate(options = {}) {
   const skipEnsure = !!options.skipEnsure;
   if (!skipEnsure && !(await ensureCliReady({ skipAutoUpdate: true }))) return false;
   try {
-    await runCli(['update']);
+    let updated = false;
+    try {
+      await updateIndexesViaGrpc();
+      updated = true;
+    } catch (grpcErr) {
+      if (grpcErr && grpcErr.indexFailed) throw grpcErr;
+      const msg = grpcErr && grpcErr.message ? grpcErr.message : String(grpcErr || 'unknown');
+      getOutput().appendLine(t('daemonFallback', { op: 'update', msg }));
+    }
+    if (!updated) await runCli(['update']);
     await storeAutoUpdateTimestamp(Date.now());
     return true;
   } catch (err) {
@@ -3442,6 +3466,39 @@ async function runArduinoCliUpdate(options = {}) {
     }
     throw err;
   }
+}
+
+/**
+ * `arduino-cli update` over gRPC: UpdateIndex + UpdateLibrariesIndex, then
+ * reload existing instances so they see the new indexes.
+ * Throws with `indexFailed = true` when an index could not be downloaded.
+ */
+async function updateIndexesViaGrpc() {
+  const channel = getOutput();
+  channel.show();
+  channel.appendLine(`${ANSI.cyan}$ arduino-cli update (gRPC)${ANSI.reset}`);
+  const reports = [];
+  await withDefaultInstance(async (client, instance) => {
+    const state = {};
+    const onData = (msg) => {
+      const line = grpcProgress.formatDownloadProgress(msg && msg.downloadProgress, state);
+      if (line) channel.appendLine(line);
+      if (msg && msg.result) {
+        if (Array.isArray(msg.result.updatedIndexes)) reports.push(...msg.result.updatedIndexes);
+        if (msg.result.librariesIndex) reports.push(msg.result.librariesIndex);
+      }
+    };
+    await client.serverStream('updateIndex', { instance }, { onData });
+    await client.serverStream('updateLibrariesIndex', { instance }, { onData });
+  });
+  for (const line of grpcProgress.formatIndexReports(reports)) channel.appendLine(line);
+  await getArduinoService().reloadInstances();
+  if (grpcProgress.hasFailedIndex(reports)) {
+    const err = new Error(t('indexUpdateFailed'));
+    err.indexFailed = true;
+    throw err;
+  }
+  channel.appendLine(`${ANSI.bold}${ANSI.green}[done]${ANSI.reset}`);
 }
 
 async function commandUpdate() {
@@ -10452,6 +10509,12 @@ async function getCliConfigDirs() {
   const exe = cfg.exe || 'arduino-cli';
   const baseArgs = Array.isArray(cfg.extra) ? cfg.extra : [];
   const readDirectory = async name => {
+    try {
+      const client = await getArduinoService().getClient();
+      const response = await client.unary('settingsGetValue', { key: `directories.${name}`, valueFormat: 'json' });
+      const value = JSON.parse(response.encodedValue || '""');
+      if (typeof value === 'string' && value.trim()) return value;
+    } catch (_) { /* fall back to the CLI below */ }
     let stdout = '';
     await new Promise((resolve, reject) => {
       const child = cp.spawn(exe, [...baseArgs, 'config', 'get', `directories.${name}`, '--json'], { shell: false });
