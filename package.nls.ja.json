@@ -56,6 +56,7 @@
   "secretsCreatedNoDefaults": "{path} に arduino_secrets.h を作成しました。フォールバックの #define が見つからなかったため、手動で値を追加してください。",
   "config.title": "Arduino CLI ラッパー",
   "config.path.description": "arduino-cli 実行ファイルのパス (例: arduino-cli, arduino-cli.exe, フルパス)。空欄にすると、拡張機能が最新の arduino-cli を自動でダウンロードして管理します。",
+  "config.useDaemon.description": "arduino-cli をバックグラウンドの daemon として起動し、gRPC で通信します（繰り返しの操作が速くなり、モニター設定を接続したまま変更できます）。OFF にすると、従来どおりコマンドごとに arduino-cli を起動します。",
   "config.cliAutoUpdate.description": "1 日 1 回 arduino-cli の新しい版を確認し、拡張機能が管理する arduino-cli を自動で更新します (arduino-cli-wrapper.path が空欄のときのみ)。",
   "config.additionalArgs.description": "すべての arduino-cli 実行に付与する追加引数",
   "config.compileWarnings.description": "arduino-cli compile に渡す警告レベル (--warnings) を選択します。（ステータスバーから制御）",

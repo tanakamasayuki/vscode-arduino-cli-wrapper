@@ -235,6 +235,11 @@
           "default": "",
           "description": "%config.path.description%"
         },
+        "arduino-cli-wrapper.useDaemon": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.useDaemon.description%"
+        },
         "arduino-cli-wrapper.cliAutoUpdate": {
           "type": "boolean",
           "default": true,

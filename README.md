@@ -51,6 +51,17 @@ Tips:
 
 When an `.ino` file contains `#include "arduino_secrets.h"` the editor now shows an inline action directly above the include. Click it to open the secrets header if it already exists, or generate it on the spot when missing. The generator copies any fallback `#define` lines from the sketch's `#else` block so the new header starts with the same defaults, helping you move Wi-Fi credentials into an untracked file with a single click.
 
+## arduino-cli daemon (gRPC)
+
+The extension starts arduino-cli in the background as `arduino-cli daemon` and talks to it over gRPC (setting `arduino-cli-wrapper.useDaemon`, on by default).
+
+- **Covered:** compile, upload, serial monitor, board listing, index updates, Command Center core/library management, build property lookups and monitor settings.
+- **Benefits:** indexes and profiles are not reloaded for every command, so repeated operations are lighter, and the library list is much smaller and faster to fetch. The serial monitor runs directly in a VS Code terminal and baudrate or monitor settings can be changed while connected.
+- **Compatibility:** output and errors are shaped like the CLI's. When the daemon cannot start or an argument is not supported, the extension automatically runs the CLI as before.
+- **WSL:** uploads and monitors on Windows COM ports from WSL still run the Windows `arduino-cli.exe` (a Windows daemon is not reachable from WSL).
+- **Configuration changes:** editing additional URLs in the Command Center restarts the daemon so the new settings apply; editing `sketch.yaml` reloads profile information.
+- **Troubleshooting:** turn off `arduino-cli-wrapper.useDaemon` to run every operation through the CLI again.
+
 ## Speeding up builds with WSL
 
 If Arduino CLI builds feel slow on Windows, you can offload compilation to a Linux environment by using WSL (Windows Subsystem for Linux). This extension automatically detects that you are running inside WSL, uses the Linux `arduino-cli` for compile tasks, and still relies on `arduino-cli.exe` on Windows for upload/monitor so you do not have to configure serial ports twice. Follow the steps below.
@@ -456,6 +467,7 @@ Point clangd or other tools to `<workspace>/.vscode/compile_commands.json` and t
 ## Settings
 
 - `arduino-cli-wrapper.path`: Path to the `arduino-cli` executable. Leave empty (default) to use the extension-managed arduino-cli
+- `arduino-cli-wrapper.useDaemon`: Run arduino-cli as a daemon and talk to it over gRPC (default: on). Turn off to start arduino-cli for every command as before
 - `arduino-cli-wrapper.cliAutoUpdate`: Check the managed arduino-cli once a day and update it automatically (default: on)
 - `arduino-cli-wrapper.additionalArgs`: Extra arguments appended to every invocation (array)
 - `arduino-cli-wrapper.localBuildPath`: Forces `--build-path` to `.build/<profile>` inside the sketch so build artifacts stay alongside the project
@@ -485,6 +497,9 @@ Point clangd or other tools to `<workspace>/.vscode/compile_commands.json` and t
 ## Third-Party Notices
 
 - Highlight.js (core, cpp grammar, VS2015 theme) (c) 2006-2023 the highlight.js authors, BSD-3-Clause. [License](https://github.com/highlightjs/highlight.js/blob/main/LICENSE)
+- arduino-cli gRPC definitions (`proto/cc/arduino/cli/`) (c) ARDUINO SA, Apache-2.0. [Source](https://github.com/arduino/arduino-cli/tree/master/rpc)
+- `google/rpc/status.proto` (c) Google LLC, Apache-2.0.
+- @grpc/grpc-js, @grpc/proto-loader (c) gRPC authors, Apache-2.0; protobufjs (c) Daniel Wirtz, BSD-3-Clause (npm dependencies).
 
 ## Release procedure
 

@@ -57,6 +57,7 @@
   "lang.buildOpt.alias": "Arduino Build Options",
   "config.title": "Arduino CLI Wrapper",
   "config.path.description": "Path to the arduino-cli executable (e.g. arduino-cli, arduino-cli.exe, or full path). Leave empty to let the extension download and manage the latest arduino-cli.",
+  "config.useDaemon.description": "Run arduino-cli as a background daemon and talk to it over gRPC (faster repeated operations, live monitor settings). Turn off to run a separate arduino-cli process for every command as before.",
   "config.cliAutoUpdate.description": "Check for a newer arduino-cli once a day and update the managed arduino-cli automatically (only when arduino-cli-wrapper.path is empty).",
   "config.additionalArgs.description": "Additional arguments to append to every arduino-cli invocation.",
   "config.compileWarnings.description": "Select the warning level passed to arduino-cli compile (--warnings). (Managed from the status bar)",

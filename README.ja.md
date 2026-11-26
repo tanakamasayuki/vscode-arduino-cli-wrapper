@@ -51,6 +51,17 @@ Arduino CLI を VS Code から「コマンドパレット」「ステータス�
 
 `.ino` ファイルに `#include "arduino_secrets.h"` が含まれている場合、インクルード行の上にインラインアクションを表示します。既存ファイルがあればワンクリックで開き、未作成ならフォールバックの `#define` 行を抽出して初期値付きのヘッダーを生成するため、Wi-Fi 認証情報などをソース本体から容易に切り離せます。
 
+## arduino-cli daemon (gRPC) との連携
+
+拡張機能は arduino-cli を `arduino-cli daemon` としてバックグラウンドで起動し、gRPC で通信します（設定 `arduino-cli-wrapper.useDaemon`、既定 ON）。
+
+- **対象:** ビルド、書き込み、シリアルモニター、ボード一覧、インデックス更新、Command Center のコア／ライブラリ管理、ビルドプロパティの取得、モニター設定の取得。
+- **利点:** インデックスやプロファイルを毎回読み直さないため繰り返しの操作が軽く、ライブラリ一覧の取得も大幅に小さく速くなります。シリアルモニターは VS Code のターミナル内で直接動き、ボーレートやモニター設定を接続したまま変更できます。
+- **互換性:** 出力やエラーの表示は CLI と同じ形にそろえています。daemon が起動できない場合や未対応の引数がある場合は、自動的に従来の CLI 実行に切り替わります。
+- **WSL:** WSL から Windows の COM ポートを使う書き込み・モニターは、従来どおり Windows 版 `arduino-cli.exe` を実行します（Windows 側の daemon には WSL から接続できないため）。
+- **設定ファイルの変更:** Command Center で追加 URL を変更すると daemon を再起動して新しい設定を読み込みます。`sketch.yaml` を変更した場合は、プロファイルの情報を読み直します。
+- **トラブル時:** 設定 `arduino-cli-wrapper.useDaemon` を OFF にすると、すべての操作が従来の CLI 実行に戻ります。
+
 ## WSL を使ったビルド高速化ガイド
 
 Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows Subsystem for Linux) に Linux 環境を作り、ビルドだけを高速な Linux 上で行う構成が便利です。この拡張機能はコンパイル時に WSL 側の `arduino-cli` を利用しつつ、Upload / Monitor だけを Windows ネイティブの `arduino-cli.exe` に自動で切り替えるため、シリアルポート設定を二重管理する必要がありません。手順は次のとおりです。
@@ -462,6 +473,7 @@ clangd などの設定で `<ワークスペース>/.vscode/compile_commands.json
 ## 設定
 
 - `arduino-cli-wrapper.path`: `arduino-cli` 実行ファイルのパス。空欄（既定）なら拡張機能が管理する arduino-cli を使用
+- `arduino-cli-wrapper.useDaemon`: arduino-cli を daemon として起動し gRPC で通信（既定: ON）。OFF にすると従来どおりコマンドごとに arduino-cli を起動
 - `arduino-cli-wrapper.cliAutoUpdate`: 拡張機能が管理する arduino-cli を 1 日 1 回確認して自動更新（既定: ON）
 - `arduino-cli-wrapper.additionalArgs`: すべての呼び出しに付与する追加引数（配列）
 - `arduino-cli-wrapper.localBuildPath`: `--build-path` を自動で `.build/<プロファイル>` に設定し、ビルド成果物をプロジェクト直下にまとめます
@@ -485,6 +497,9 @@ clangd などの設定で `<ワークスペース>/.vscode/compile_commands.json
 ## Third-Party Notices
 
 - Highlight.js (core, cpp grammar, VS2015 theme) (c) 2006-2023 highlight.js authors, BSD-3-Clause. License: https://github.com/highlightjs/highlight.js/blob/main/LICENSE
+- arduino-cli の gRPC 定義 (`proto/cc/arduino/cli/`) (c) ARDUINO SA, Apache-2.0. Source: https://github.com/arduino/arduino-cli/tree/master/rpc
+- `google/rpc/status.proto` (c) Google LLC, Apache-2.0.
+- @grpc/grpc-js, @grpc/proto-loader (c) gRPC authors, Apache-2.0、protobufjs (c) Daniel Wirtz, BSD-3-Clause（npm 依存パッケージ）。
 
 ## トラブルシューティング
 

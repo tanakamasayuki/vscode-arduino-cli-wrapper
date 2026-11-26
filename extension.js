@@ -267,6 +267,7 @@ const MSG = {
     monitorConnecting: 'Connecting to {port} ({config}). Press Ctrl+C or close the terminal to exit.',
     monitorOpenFailed: 'Failed to open the monitor: {msg}',
     monitorClosed: 'Monitor closed.',
+    daemonDisabled: 'arduino-cli daemon is disabled (arduino-cli-wrapper.useDaemon)',
     daemonFallback: '[daemon] {op} via gRPC failed ({msg}); running the CLI instead.',
     daemonExited: '[daemon] arduino-cli daemon exited unexpectedly ({code}); it restarts on the next request.',
     cliManagedProtoFail: '[cli] Could not download gRPC definitions for arduino-cli {version} ({msg}); using the bundled ones.',
@@ -1015,6 +1016,7 @@ const MSG = {
     monitorConnecting: '{port} に接続しています ({config})。Ctrl+C またはターミナルを閉じると終了します。',
     monitorOpenFailed: 'モニターを開けませんでした: {msg}',
     monitorClosed: 'モニターを終了しました。',
+    daemonDisabled: 'arduino-cli daemon は無効です (arduino-cli-wrapper.useDaemon)',
     daemonFallback: '[daemon] gRPC での {op} に失敗しました ({msg})。CLI で実行します。',
     daemonExited: '[daemon] arduino-cli daemon が予期せず終了しました ({code})。次の要求で再起動します。',
     cliManagedProtoFail: '[cli] arduino-cli {version} の gRPC 定義を取得できませんでした ({msg})。同梱の定義を使います。',
@@ -2791,6 +2793,11 @@ let arduinoService = null;
  * Not used for Windows COM ports from WSL, which still run arduino-cli.exe directly.
  */
 function getArduinoService() {
+  // Escape hatch: with useDaemon=false every caller takes its CLI fallback.
+  if (vscode.workspace.getConfiguration().get('arduino-cli-wrapper.useDaemon', true) === false) {
+    if (arduinoService) arduinoService.stop().catch(() => { });
+    throw new Error(t('daemonDisabled'));
+  }
   if (arduinoService) return arduinoService;
   arduinoService = new ArduinoService({
     resolveExe: () => getConfig().exe || 'arduino-cli',
@@ -5934,7 +5941,7 @@ async function compileWithIntelliSense(sketchDir, args, opts = {}) {
 async function runCompileArgsViaGrpc(finalArgs, { onOut, onErr, onInfo } = {}) {
   const parsed = grpcCompile.parseCompileArgs(finalArgs);
   if (!parsed.ok) return null;
-  const service = getArduinoService();
+  let service;
   const selector = parsed.profile ? { profile: parsed.profile, sketchPath: parsed.sketchPath } : {};
   const progressState = {};
   const onProgress = (p) => {
@@ -5944,6 +5951,7 @@ async function runCompileArgsViaGrpc(finalArgs, { onOut, onErr, onInfo } = {}) {
   let client;
   let entry;
   try {
+    service = getArduinoService();
     client = await service.getClient();
     entry = await service.getInstance(selector, { onProgress });
   } catch (err) {
@@ -6198,12 +6206,12 @@ async function performUploadWithPortStrategy(params) {
 async function runUploadArgsViaGrpc(finalArgs, { displayArgs } = {}) {
   const parsed = grpcUpload.parseUploadArgs(finalArgs);
   if (!parsed.ok) return null;
-  const service = getArduinoService();
   const channel = getOutput();
   const selector = parsed.profile ? { profile: parsed.profile, sketchPath: parsed.sketchPath } : {};
   let client;
   let entry;
   try {
+    const service = getArduinoService();
     client = await service.getClient();
     entry = await service.getInstance(selector);
   } catch (err) {
