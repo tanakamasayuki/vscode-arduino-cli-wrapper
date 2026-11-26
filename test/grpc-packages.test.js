@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
+const packageLists = require('../src/features/package-lists');
 
 function load() {
   const lines = [];
@@ -70,9 +71,9 @@ test('Command Center data is loaded over gRPC and index download failures become
   }, instance);
   const cores = await context.loadCommandCenterPackagesViaGrpc('cores');
   assert.equal(cores.updateError.message, 'index failed');
-  assert.equal(context.buildCommandCenterCoreList(cores.search, cores.list)[0].installedVersion, '1.8.7');
+  assert.equal(packageLists.buildCommandCenterCoreList(cores.search, cores.list)[0].installedVersion, '1.8.7');
   const libs = await context.loadCommandCenterPackagesViaGrpc('libraries');
-  assert.equal(context.buildCommandCenterLibraryList(libs.search, libs.list)[0].latestVersion, '7.4.2');
+  assert.equal(packageLists.buildCommandCenterLibraryList(libs.search, libs.list)[0].latestVersion, '7.4.2');
   assert.deepEqual(calls, [['platformSearch', false], ['librarySearch', true], ['libraryList', false]]);
 });
 
