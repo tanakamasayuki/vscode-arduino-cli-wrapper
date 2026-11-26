@@ -3,6 +3,7 @@
 const vscode = require('vscode');
 const sketchTool = require('./sketch-tool-adapter');
 const sketchDocuments = require('./sketch-document')(vscode);
+const cliInstaller = require('./cli-installer');
 const YAML = require('yaml');
 const cp = require('child_process');
 const fs = require('fs');
@@ -43,6 +44,8 @@ const STATE_BAUD = 'arduino-cli.selectedBaud';
 const STATE_MONITOR_CONFIG = 'arduino-cli.monitorConfig';
 const STATE_LAST_PROFILE = 'arduino-cli.lastProfileApplied';
 const STATE_LAST_AUTO_UPDATE = 'arduino-cli.lastAutoUpdateAt';
+const STATE_MANAGED_CLI = 'arduino-cli.managedCli';
+const MANAGED_CLI_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const STATE_SELECTED_SKETCH = 'arduino-cli.selectedSketchDir';
 const STATE_SELECTED_PROFILE = 'arduino-cli.selectedProfile';
 const PORT_NONE_SENTINEL = '__arduino-cli-port-none__';
@@ -249,6 +252,19 @@ const MSG = {
     cliCheckStart: '[cli] Checking arduino-cli…',
     cliCheckOk: '[cli] OK: arduino-cli {version}',
     cliCheckFail: '[cli] Failed to run arduino-cli. Please configure arduino-cli-wrapper.path or install arduino-cli.',
+    cliManagedUnsupported: '[cli] Automatic download is not available for {platform}. Install arduino-cli manually and set arduino-cli-wrapper.path.',
+    cliManagedCheckFail: '[cli] Failed to check the latest arduino-cli: {msg}',
+    cliManagedUpToDate: 'arduino-cli is up to date ({version}).',
+    cliManagedDownloading: 'Downloading arduino-cli {version}…',
+    cliManagedInstalled: '[cli] Installed arduino-cli {version}.',
+    cliManagedUpdated: '[cli] Updated arduino-cli {from} → {to}.',
+    cliManagedInstallFail: '[cli] Failed to install arduino-cli {version}: {msg}',
+    cliManagedDisabled: 'arduino-cli-wrapper.path is set, so the extension does not manage arduino-cli. Clear the setting to use the managed arduino-cli.',
+    cliManagedRetry: 'Download arduino-cli',
+    cliManagedUpdateNow: 'Update now',
+    cliManagedNewer: 'A newer arduino-cli is available: {latest} (current: {current})',
+    commandCenterUpdateCliTitle: 'Update arduino-cli',
+    commandCenterUpdateCliDesc: 'Check for a newer arduino-cli and install it (managed arduino-cli only).',
     cliCheckWindowsStart: '[cli][win] Checking arduino-cli.exe…',
     cliCheckWindowsOk: '[cli][win] OK: arduino-cli.exe {version}',
     cliCheckWindowsNoVersion: '[cli][win] arduino-cli.exe returned no version information.',
@@ -976,6 +992,19 @@ const MSG = {
     cliCheckStart: '[cli] arduino-cli を確認中…',
     cliCheckOk: '[cli] OK: arduino-cli {version}',
     cliCheckFail: '[cli] arduino-cli の実行に失敗しました。arduino-cli のインストールまたは設定 (arduino-cli-wrapper.path) を行ってください。',
+    cliManagedUnsupported: '[cli] {platform} では自動ダウンロードを利用できません。arduino-cli を手動でインストールし、arduino-cli-wrapper.path を設定してください。',
+    cliManagedCheckFail: '[cli] arduino-cli の最新版の確認に失敗しました: {msg}',
+    cliManagedUpToDate: 'arduino-cli は最新です ({version})。',
+    cliManagedDownloading: 'arduino-cli {version} をダウンロードしています…',
+    cliManagedInstalled: '[cli] arduino-cli {version} をインストールしました。',
+    cliManagedUpdated: '[cli] arduino-cli を {from} → {to} に更新しました。',
+    cliManagedInstallFail: '[cli] arduino-cli {version} のインストールに失敗しました: {msg}',
+    cliManagedDisabled: 'arduino-cli-wrapper.path が設定されているため、拡張機能は arduino-cli を管理していません。管理された arduino-cli を使うには設定を空にしてください。',
+    cliManagedRetry: 'arduino-cli をダウンロード',
+    cliManagedUpdateNow: '今すぐ更新',
+    cliManagedNewer: '新しい arduino-cli があります: {latest} (現在: {current})',
+    commandCenterUpdateCliTitle: 'arduino-cli を更新',
+    commandCenterUpdateCliDesc: '新しい arduino-cli を確認してインストールします（拡張機能が管理する arduino-cli のみ）。',
     cliCheckWindowsStart: '[cli][win] arduino-cli.exe を確認しています…',
     cliCheckWindowsOk: '[cli][win] OK: arduino-cli.exe {version}',
     cliCheckWindowsNoVersion: '[cli][win] arduino-cli.exe からバージョン情報が得られませんでした。',
@@ -1146,6 +1175,7 @@ function t(key, vars) {
 
 const COMMAND_CENTER_ITEMS = Object.freeze([
   { command: 'arduino-cli.version', titleKey: 'commandCenterVersionTitle', descKey: 'commandCenterVersionDesc', requiresProfile: false, cliKey: 'commandCenterVersionCli' },
+  { command: 'arduino-cli.updateCli', titleKey: 'commandCenterUpdateCliTitle', descKey: 'commandCenterUpdateCliDesc', requiresProfile: false, cliKey: 'commandCenterCliNone' },
   { command: 'arduino-cli.update', titleKey: 'commandCenterUpdateTitle', descKey: 'commandCenterUpdateDesc', requiresProfile: false, cliKey: 'commandCenterUpdateCli' },
   { command: 'arduino-cli.upgrade', titleKey: 'commandCenterUpgradeTitle', descKey: 'commandCenterUpgradeDesc', requiresProfile: false, cliKey: 'commandCenterUpgradeCli' },
   { command: 'arduino-cli.cacheClean', titleKey: 'commandCenterCacheCleanTitle', descKey: 'commandCenterCacheCleanDesc', requiresProfile: false, cliKey: 'commandCenterCacheCleanCli' },
@@ -2292,8 +2322,11 @@ function getConfig() {
       ? inspectedVerbose.globalValue
       : inspectedVerbose?.defaultValue ?? false;
   const normalizedWarnings = typeof warnings === 'string' ? warnings : 'workspace';
-  const configuredExe = cfg.get('arduino-cli-wrapper.path', 'arduino-cli');
-  const resolvedExe = _isWslEnv ? configuredExe : (sessionCliExeOverride || configuredExe);
+  const configuredExe = String(cfg.get('arduino-cli-wrapper.path', '') || '').trim();
+  // An explicit path wins; otherwise use the extension-managed CLI, falling back to PATH.
+  let resolvedExe;
+  if (configuredExe) resolvedExe = _isWslEnv ? configuredExe : (sessionCliExeOverride || configuredExe);
+  else resolvedExe = managedCliExe || (_isWslEnv ? 'arduino-cli' : (sessionCliExeOverride || 'arduino-cli'));
   return {
     exe: resolvedExe,
     useTerminal: cfg.get('arduino-cli-wrapper.useTerminal', false),
@@ -2548,9 +2581,119 @@ const ANSI = {
 // Track per-executable readiness so we only verify once per session unless forced.
 const cliReadyCache = new Map();
 
+/** Path of the extension-managed arduino-cli executable ('' when not installed). */
+let managedCliExe = '';
+/** In-flight managed CLI install/update, shared by all callers. */
+let managedCliPromise = null;
+
+/** The managed CLI is used when `arduino-cli-wrapper.path` is left empty. */
+function isManagedCliEnabled() {
+  const configured = vscode.workspace.getConfiguration().get('arduino-cli-wrapper.path', '');
+  return !String(configured || '').trim();
+}
+
+function getManagedCliInstallRoot() {
+  if (!extContext || !extContext.globalStorageUri) return '';
+  return path.join(extContext.globalStorageUri.fsPath, 'arduino-cli');
+}
+
+/**
+ * Make sure the managed arduino-cli is installed and, when due, up to date.
+ * - First run: downloads the latest release with a notification progress.
+ * - Later runs: checks for a newer release at most once a day (setting
+ *   `arduino-cli-wrapper.cliAutoUpdate`) and updates in the background.
+ * Failures are logged; callers fall back to `arduino-cli` on PATH.
+ * @param {{force?: boolean}} [options] force = check now and report the result.
+ */
+function ensureManagedCli(options = {}) {
+  if (managedCliPromise) return managedCliPromise;
+  managedCliPromise = runEnsureManagedCli(options).finally(() => { managedCliPromise = null; });
+  return managedCliPromise;
+}
+
+async function runEnsureManagedCli(options = {}) {
+  const force = !!(options && options.force);
+  if (!extContext || !isManagedCliEnabled()) return false;
+  const channel = getOutput();
+  const target = cliInstaller.getPlatformTarget();
+  const installRoot = getManagedCliInstallRoot();
+  if (!target || !installRoot) {
+    channel.appendLine(t('cliManagedUnsupported', { platform: `${process.platform}/${process.arch}` }));
+    return false;
+  }
+  const state = extContext.globalState.get(STATE_MANAGED_CLI, {}) || {};
+  const installed = state.path && fs.existsSync(state.path) ? state : null;
+  managedCliExe = installed ? installed.path : '';
+  const autoUpdate = vscode.workspace.getConfiguration().get('arduino-cli-wrapper.cliAutoUpdate', true) !== false;
+  const due = !state.checkedAt || (Date.now() - Number(state.checkedAt)) > MANAGED_CLI_CHECK_INTERVAL_MS;
+  if (installed && !force && !(autoUpdate && due)) return true;
+
+  let latest = '';
+  try {
+    latest = await cliInstaller.resolveLatestVersion(target);
+  } catch (err) {
+    channel.appendLine(t('cliManagedCheckFail', { msg: err && err.message ? err.message : String(err) }));
+    if (force) vscode.window.showWarningMessage(t('cliManagedCheckFail', { msg: err && err.message ? err.message : String(err) }));
+    return !!installed;
+  }
+  await extContext.globalState.update(STATE_MANAGED_CLI, { ...state, checkedAt: Date.now() });
+  if (installed && cliInstaller.compareVersions(latest, installed.version) <= 0) {
+    if (force) vscode.window.showInformationMessage(t('cliManagedUpToDate', { version: installed.version }));
+    return true;
+  }
+
+  const title = t('cliManagedDownloading', { version: latest });
+  const location = installed ? vscode.ProgressLocation.Window : vscode.ProgressLocation.Notification;
+  try {
+    const exePath = await vscode.window.withProgress({ location, title }, async (progress) => {
+      let lastPct = 0;
+      return cliInstaller.installVersion({
+        version: latest,
+        target,
+        installRoot,
+        onProgress: (received, total) => {
+          if (!total) return;
+          const pct = Math.floor((received / total) * 100);
+          if (pct > lastPct) { progress.report({ increment: pct - lastPct, message: `${pct}%` }); lastPct = pct; }
+        }
+      });
+    });
+    await extContext.globalState.update(STATE_MANAGED_CLI, { version: latest, path: exePath, checkedAt: Date.now() });
+    managedCliExe = exePath;
+    cliReadyCache.clear();
+    await cliInstaller.removeOtherVersions(installRoot, latest);
+    const msg = installed
+      ? t('cliManagedUpdated', { from: installed.version, to: latest })
+      : t('cliManagedInstalled', { version: latest });
+    channel.appendLine(msg);
+    vscode.window.setStatusBarMessage(msg, 5000);
+    if (force) vscode.window.showInformationMessage(msg);
+    return true;
+  } catch (err) {
+    const msg = t('cliManagedInstallFail', { version: latest, msg: err && err.message ? err.message : String(err) });
+    channel.appendLine(msg);
+    if (force || !installed) vscode.window.showWarningMessage(msg);
+    return !!installed;
+  }
+}
+
+/** Command: check for a newer arduino-cli now and install it. */
+async function commandUpdateCli() {
+  if (!isManagedCliEnabled()) {
+    const open = t('openSettings');
+    const sel = await vscode.window.showInformationMessage(t('cliManagedDisabled'), open);
+    if (sel === open) vscode.commands.executeCommand('workbench.action.openSettings', 'arduino-cli-wrapper.path');
+    return;
+  }
+  await ensureManagedCli({ force: true });
+}
+
 // Run a quick check to ensure arduino-cli is available and runnable.
 // Shows guidance and returns false if not ready.
 async function ensureCliReady(options = {}) {
+  if (isManagedCliEnabled()) {
+    try { await ensureManagedCli(); } catch (_) { /* fall back to PATH */ }
+  }
   const force = options && options.force;
   const skipAutoUpdate = options && options.skipAutoUpdate;
   const autoDetected = options && options._autoDetected;
@@ -2616,10 +2759,15 @@ async function ensureCliReady(options = {}) {
     channel.appendLine(`[error] ${msg}`);
     // Offer actions (include Windows MSI direct link)
     const buttons = [t('chooseExe'), t('openSettings'), t('installHelp')];
+    const managed = isManagedCliEnabled();
+    if (managed) buttons.unshift(t('cliManagedRetry'));
     const isWin = (process.platform === 'win32');
-    if (isWin) buttons.push('Download MSI');
+    if (isWin && !managed) buttons.push('Download MSI');
     const action = await vscode.window.showErrorMessage(msg, ...buttons);
-    if (action === t('installHelp')) {
+    if (action === t('cliManagedRetry')) {
+      const installedNow = await ensureManagedCli({ force: true });
+      if (installedNow && managedCliExe) return await ensureCliReady({ ...options, force: true, _autoDetected: true });
+    } else if (action === t('installHelp')) {
       vscode.env.openExternal(vscode.Uri.parse('https://arduino.github.io/arduino-cli/latest/installation/'));
     } else if (action === 'Download MSI') {
       vscode.env.openExternal(vscode.Uri.parse('https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_Windows_64bit.msi'));
@@ -3284,6 +3432,12 @@ async function commandVersion() {
       if (currentNorm === latestNorm) {
         vscode.window.showInformationMessage(`arduino-cli is up to date (current: ${current})`);
       } else {
+        if (isManagedCliEnabled()) {
+          const updateNow = t('cliManagedUpdateNow');
+          const sel = await vscode.window.showInformationMessage(t('cliManagedNewer', { latest, current }), updateNow);
+          if (sel === updateNow) await ensureManagedCli({ force: true });
+          return;
+        }
         const btns = isWin ? ['Open MSI', 'Open Release Page'] : ['Open Release Page'];
         const sel = await vscode.window.showInformationMessage(`A newer arduino-cli is available: ${latest} (current: ${current})`, ...btns);
         if (sel === 'Open MSI') vscode.env.openExternal(vscode.Uri.parse(msiUrl));
@@ -6335,6 +6489,9 @@ async function updateCompileCommandsFromBuild(sketchDir, buildPath) {
  */
 function activate(context) {
   extContext = context;
+  // Install or refresh the managed arduino-cli in the background when the workspace has sketches;
+  // otherwise it is fetched on demand because every command awaits it via ensureCliReady.
+  hasInoInWorkspace().then((hasIno) => (hasIno ? ensureManagedCli() : false)).catch(() => { });
   try {
     const storedTs = Number(context.globalState.get(STATE_LAST_AUTO_UPDATE, 0));
     if (!Number.isNaN(storedTs) && storedTs > 0) {
@@ -6406,6 +6563,7 @@ function activate(context) {
     vscode.commands.registerCommand('arduino-cli.sketchYamlHelper', commandOpenSketchYamlHelper),
     vscode.commands.registerCommand('arduino-cli.commandCenter', commandOpenCommandCenter),
     vscode.commands.registerCommand('arduino-cli.version', commandVersion),
+    vscode.commands.registerCommand('arduino-cli.updateCli', commandUpdateCli),
     vscode.commands.registerCommand('arduino-cli.update', commandUpdate),
     vscode.commands.registerCommand('arduino-cli.upgrade', commandUpgrade),
     vscode.commands.registerCommand('arduino-cli.cacheClean', commandCacheClean),

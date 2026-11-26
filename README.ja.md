@@ -19,8 +19,9 @@ Arduino CLI を VS Code から「コマンドパレット」「ステータス�
 ## クイックスタート
 
 1) Arduino CLI の準備
-- `PATH` に通すか、設定 `arduino-cli-wrapper.path` に実行ファイルのフルパスを指定。
-- 「Arduino CLI: Check CLI Version」で認識確認（未設定ならガイドを表示）。
+- **インストール不要です。** 設定 `arduino-cli-wrapper.path` が空欄（既定）なら、初回起動時に拡張機能が最新の arduino-cli を公式配布元からダウンロードし、SHA-256 を検証して使います。以後は 1 日 1 回新しい版を確認して自動更新します（設定 `arduino-cli-wrapper.cliAutoUpdate` で停止可能、「Arduino CLI: arduino-cli を更新」で手動更新）。
+- ボードやライブラリの保存先は arduino-cli の既定（`~/.arduino15` など）のままなので、既存の環境や Arduino IDE でインストールしたコアをそのまま利用できます。
+- 自分でインストールした arduino-cli を使う場合は、設定 `arduino-cli-wrapper.path` に `arduino-cli` やフルパスを指定してください。インストール方法:
   - Windows: インストーラー https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_Windows_64bit.msi または `winget install ArduinoSA.CLI`
   - Linux: `curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=~/.local/bin sh`
   - macOS: `brew update && brew install arduino-cli`
@@ -462,7 +463,8 @@ clangd などの設定で `<ワークスペース>/.vscode/compile_commands.json
 
 ## 設定
 
-- `arduino-cli-wrapper.path`: `arduino-cli` 実行ファイルのパス
+- `arduino-cli-wrapper.path`: `arduino-cli` 実行ファイルのパス。空欄（既定）なら拡張機能が管理する arduino-cli を使用
+- `arduino-cli-wrapper.cliAutoUpdate`: 拡張機能が管理する arduino-cli を 1 日 1 回確認して自動更新（既定: ON）
 - `arduino-cli-wrapper.additionalArgs`: すべての呼び出しに付与する追加引数（配列）
 - `arduino-cli-wrapper.localBuildPath`: `--build-path` を自動で `.build/<プロファイル>` に設定し、ビルド成果物をプロジェクト直下にまとめます
 - `arduino-cli-wrapper.verbose`: コンパイル/書き込み時に `--verbose` を付与（ステータスバーのトグルと同期）
@@ -480,7 +482,7 @@ clangd などの設定で `<ワークスペース>/.vscode/compile_commands.json
 ## 要件
 
 - VS Code 1.84.0 以降
-- Arduino CLI がローカルにインストール済み
+- インターネット接続（初回の arduino-cli ダウンロード時。`arduino-cli-wrapper.path` を指定する場合は不要）
 
 ## Third-Party Notices
 

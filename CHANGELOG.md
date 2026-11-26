@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) arduino-cli is now downloaded and managed by the extension. When `arduino-cli-wrapper.path` is empty (the new default), the latest official release is downloaded on first start, verified against the published SHA-256 checksums, and checked for updates once a day (`arduino-cli-wrapper.cliAutoUpdate`, or "Arduino CLI: Update arduino-cli"). Data directories are unchanged, so installed cores and libraries are reused. Set `arduino-cli-wrapper.path` to keep using your own arduino-cli.
+- (JA) arduino-cli を拡張機能がダウンロードして管理するようにしました。`arduino-cli-wrapper.path` が空欄（新しい既定）なら、初回起動時に最新の公式リリースをダウンロードし、公開されている SHA-256 で検証したうえで使い、1 日 1 回更新を確認します（`arduino-cli-wrapper.cliAutoUpdate`、または「Arduino CLI: arduino-cli を更新」）。データの保存先は変わらないため、インストール済みのコアやライブラリはそのまま使えます。自分の arduino-cli を使い続ける場合は `arduino-cli-wrapper.path` を設定してください。
 - (EN) Removed the Wokwi integration (`wokwi: true` profiles, `.wokwi/<profile>/` generation and the "Run in Wokwi" command). Existing `.wokwi/` folders are left untouched; use the Wokwi extension directly if needed.
 - (JA) Wokwi 連携（`wokwi: true` のプロファイル、`.wokwi/<profile>/` の自動生成、「wokwi で実行」コマンド）を削除しました。既存の `.wokwi/` フォルダーはそのまま残ります。必要な場合は Wokwi 拡張機能を直接利用してください。
 - (EN) Inspector now reads map files produced by LLVM lld, so clang-based cores such as `ch32-riscv-ug:ch32rv` 0.14+ show sections, symbols and objects (LTO merged globals are listed per variable). GNU ld maps are parsed as before.

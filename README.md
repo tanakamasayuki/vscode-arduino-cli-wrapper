@@ -18,9 +18,10 @@ The goal is to make Arduino CLI approachable for beginners while unlocking the a
 
 ## Quick Start
 
-1) Install Arduino CLI
-- Put it in `PATH` or set a full path in the setting `arduino-cli-wrapper.path`.
-- Confirm with "Arduino CLI: Check CLI Version" (a guide appears if not configured).
+1) Arduino CLI
+- **No installation needed.** When `arduino-cli-wrapper.path` is empty (the default), the extension downloads the latest arduino-cli from the official distribution on first start, verifies its SHA-256 checksum, and uses it. It then checks for a newer release once a day and updates automatically (turn off with `arduino-cli-wrapper.cliAutoUpdate`; update manually with "Arduino CLI: Update arduino-cli").
+- Boards and libraries stay in arduino-cli's default data directory (such as `~/.arduino15`), so cores installed earlier or by the Arduino IDE keep working.
+- To use an arduino-cli you installed yourself, set `arduino-cli-wrapper.path` to `arduino-cli` or a full path. Installation options:
   - Windows: installer https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_Windows_64bit.msi or `winget install ArduinoSA.CLI`
   - Linux: `curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=~/.local/bin sh`
   - macOS: `brew update && brew install arduino-cli`
@@ -456,7 +457,8 @@ Point clangd or other tools to `<workspace>/.vscode/compile_commands.json` and t
 
 ## Settings
 
-- `arduino-cli-wrapper.path`: Path to the `arduino-cli` executable
+- `arduino-cli-wrapper.path`: Path to the `arduino-cli` executable. Leave empty (default) to use the extension-managed arduino-cli
+- `arduino-cli-wrapper.cliAutoUpdate`: Check the managed arduino-cli once a day and update it automatically (default: on)
 - `arduino-cli-wrapper.additionalArgs`: Extra arguments appended to every invocation (array)
 - `arduino-cli-wrapper.localBuildPath`: Forces `--build-path` to `.build/<profile>` inside the sketch so build artifacts stay alongside the project
 - `arduino-cli-wrapper.verbose`: Adds `--verbose` to compile/upload (mirrors the status bar toggle)
@@ -474,7 +476,7 @@ Point clangd or other tools to `<workspace>/.vscode/compile_commands.json` and t
 ## Requirements
 
 - VS Code 1.84.0+
-- Arduino CLI installed locally
+- Internet access for the first arduino-cli download (not needed when `arduino-cli-wrapper.path` is set)
 
 ## Troubleshooting
 
