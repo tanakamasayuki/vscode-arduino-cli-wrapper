@@ -3,7 +3,7 @@
 const vscode = require('vscode');
 const sketchTool = require('./sketch-tool-adapter');
 const sketchDocuments = require('./sketch-document')(vscode);
-const cliInstaller = require('./cli-installer');
+const cliInstaller = require('./src/cli/installer');
 const { ArduinoService } = require('./src/cli/service');
 const arduinoProto = require('./src/cli/proto');
 const grpcConvert = require('./src/cli/convert');
@@ -96,6 +96,15 @@ const _isWslEnv = (() => {
   return lower.includes('microsoft') || lower.includes('wsl');
 })();
 const { MSG } = require('./src/i18n/messages');
+const { parseMapEntries } = require('./src/features/inspector-map');
+const {
+  parseMonitorDescribeJson,
+  isValidMonitorConfigToken,
+  normalizeMonitorConfig,
+  buildMonitorConfigArg,
+  formatMonitorConfigSummary,
+  getPortConfigFromSketchYamlText
+} = require('./src/features/monitor-config');
 
 function t(key, vars) {
   const str = (_isJa ? MSG.ja[key] : MSG.en[key]) || MSG.en[key] || key;
@@ -8699,109 +8708,6 @@ const BAUD_FALLBACK_OPTIONS = Object.freeze([
 const monitorDescribeCache = new Map();
 let monitorDescribeLastKey = '';
 
-/**
- * Parse the JSON printed by `arduino-cli monitor --describe --json`.
- * @param {string} text
- * @returns {{id: string, label: string, type: string, values: string[], defaultValue: string}[]}
- */
-function parseMonitorDescribeJson(text) {
-  let parsed;
-  try { parsed = JSON.parse(String(text || '')); } catch { return []; }
-  const list = parsed && Array.isArray(parsed.settings) ? parsed.settings : [];
-  const result = [];
-  for (const raw of list) {
-    if (!raw || typeof raw !== 'object') continue;
-    const id = typeof raw.setting_id === 'string' ? raw.setting_id.trim() : '';
-    if (!id) continue;
-    const values = Array.isArray(raw.enum_values) ? raw.enum_values.map(v => String(v)) : [];
-    result.push({
-      id,
-      label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : id,
-      type: typeof raw.type === 'string' ? raw.type : '',
-      values,
-      defaultValue: raw.value != null ? String(raw.value) : ''
-    });
-  }
-  return result;
-}
-
-/** True when a monitor setting id/value can be passed safely via `--config`. */
-function isValidMonitorConfigToken(token) {
-  return typeof token === 'string' && /^[^\s,=]+$/.test(token);
-}
-
-/**
- * Normalize stored monitor settings (excluding baudrate) into a plain
- * string-to-string map with ids sorted for stable output.
- * @param {any} raw
- * @returns {Record<string, string>}
- */
-function normalizeMonitorConfig(raw) {
-  const result = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
-  for (const key of Object.keys(raw).sort()) {
-    const id = String(key).trim();
-    if (!id || id === 'baudrate') continue;
-    const value = raw[key] == null ? '' : String(raw[key]).trim();
-    if (!isValidMonitorConfigToken(id) || !isValidMonitorConfigToken(value)) continue;
-    result[id] = value;
-  }
-  return result;
-}
-
-/**
- * Build the value passed to `arduino-cli monitor --config`.
- * @param {string} baud
- * @param {Record<string, string>} overrides
- */
-function buildMonitorConfigArg(baud, overrides) {
-  const parts = [`baudrate=${baud}`];
-  const normalized = normalizeMonitorConfig(overrides);
-  for (const id of Object.keys(normalized)) parts.push(`${id}=${normalized[id]}`);
-  return parts.join(',');
-}
-
-/**
- * Compact status bar summary for non-default monitor settings, e.g. "7E2 DTR:off".
- * Returns an empty string when nothing is overridden.
- * @param {Record<string, string>} overrides
- */
-function formatMonitorConfigSummary(overrides) {
-  const cfg = normalizeMonitorConfig(overrides);
-  const parts = [];
-  if (cfg.bits || cfg.parity || cfg.stop_bits) {
-    const parityMap = { none: 'N', even: 'E', odd: 'O', mark: 'M', space: 'S' };
-    const parity = cfg.parity ? (parityMap[cfg.parity.toLowerCase()] || cfg.parity) : 'N';
-    parts.push(`${cfg.bits || '8'}${parity}${cfg.stop_bits || '1'}`);
-  }
-  for (const id of Object.keys(cfg)) {
-    if (id === 'bits' || id === 'parity' || id === 'stop_bits') continue;
-    if (id === 'dtr' || id === 'rts') parts.push(`${id.toUpperCase()}:${cfg[id]}`);
-    else parts.push(`${id}=${cfg[id]}`);
-  }
-  return parts.join(' ');
-}
-
-/**
- * Read `profiles.<name>.port_config` from sketch.yaml text.
- * @returns {Record<string, string>|null} null when the profile has no port_config.
- */
-function getPortConfigFromSketchYamlText(text, profileName) {
-  try {
-    const doc = YAML.parse(String(text || ''));
-    const portConfig = doc && doc.profiles && doc.profiles[profileName] ? doc.profiles[profileName].port_config : undefined;
-    if (!portConfig || typeof portConfig !== 'object' || Array.isArray(portConfig)) return null;
-    const result = {};
-    for (const key of Object.keys(portConfig)) {
-      if (portConfig[key] == null) continue;
-      result[String(key)] = String(portConfig[key]);
-    }
-    return result;
-  } catch {
-    return null;
-  }
-}
-
 function getStoredMonitorConfig() {
   return normalizeMonitorConfig(extContext?.workspaceState.get(STATE_MONITOR_CONFIG, {}));
 }
@@ -12471,133 +12377,6 @@ async function analyzeInspectorMap(buildPath, sketchDir) {
       topObjects,
       warnings
     }
-  };
-}
-
-/** True when the map text was produced by LLVM lld (`VMA LMA Size Align Out In Symbol` table). */
-function isLldMapText(text) {
-  const firstLine = String(text || '').split(/\r?\n/).find((line) => line.trim()) || '';
-  return /^\s*VMA\s+LMA\s+Size\s+Align\s+Out\s+In\s+Symbol\s*$/.test(firstLine);
-}
-
-/**
- * Parse an LLVM lld map file into the same entry shape as `buildMapEntry`.
- * Column layout: VMA, LMA, Size, Align, then the Out/In/Symbol column whose
- * indentation tells the row kind (0 = output section, 8 = input section,
- * 16 = symbol). Input sections become entries; when an input section carries
- * several sized symbols (e.g. LTO's `.L_MergedGlobals`), each symbol becomes
- * its own entry so that variables stay visible.
- */
-function parseLldMapEntries(text) {
-  const lines = String(text || '').split(/\r?\n/);
-  const rowPattern = /^\s*([0-9a-fA-F]+)\s+[0-9a-fA-F]+\s+([0-9a-fA-F]+)\s+\d+ (.*)$/;
-  const linkerOnlySections = new Set(['.symtab', '.strtab', '.shstrtab']);
-  const entries = [];
-  let current = null;
-  const makeEntry = (sectionName, address, size, objectFile, symbolName) => {
-    const raw = sectionName.startsWith('.') ? sectionName.slice(1) : sectionName;
-    const dotIdx = raw.indexOf('.');
-    const root = dotIdx >= 0 ? raw.slice(0, dotIdx) : raw;
-    const suffix = dotIdx >= 0 ? raw.slice(dotIdx + 1) : raw;
-    return { root, section: sectionName, symbol: symbolName || suffix, address, size, objectFile };
-  };
-  const flush = () => {
-    if (!current || current.size <= 0) { current = null; return; }
-    const sized = current.symbols.filter((sym) => sym.size > 0);
-    if (sized.length >= 2) {
-      let covered = 0;
-      for (const sym of sized) {
-        entries.push(makeEntry(current.section, sym.address, sym.size, current.objectFile, sym.name));
-        covered += sym.size;
-      }
-      if (current.size > covered) {
-        entries.push(makeEntry(current.section, current.address, current.size - covered, current.objectFile, ''));
-      }
-    } else {
-      const named = sized[0] || current.symbols[0];
-      entries.push(makeEntry(current.section, current.address, current.size, current.objectFile, named ? named.name : ''));
-    }
-    current = null;
-  };
-  for (const line of lines) {
-    const row = rowPattern.exec(line || '');
-    if (!row) continue;
-    const address = parseInt(row[1], 16);
-    const size = parseInt(row[2], 16);
-    const column = row[3];
-    const body = column.trim();
-    const indent = column.length - column.trimStart().length;
-    if (indent < 8) {
-      // Output section or top-level linker assignment.
-      flush();
-      continue;
-    }
-    if (indent < 16) {
-      flush();
-      const input = body.match(/^(.*):\((\S+)\)$/);
-      if (!input) continue; // linker script assignment such as ". = ALIGN(4)"
-      const objectFile = input[1].trim();
-      const sectionName = input[2];
-      if (objectFile === '<internal>' && linkerOnlySections.has(sectionName)) continue;
-      current = { section: sectionName, address, size, objectFile, symbols: [] };
-      continue;
-    }
-    // Symbol row; skip assembler-local labels and mapping symbols.
-    if (current && body && !body.startsWith('.L') && !body.startsWith('$')) {
-      current.symbols.push({ name: body, address, size: Number.isFinite(size) ? size : 0 });
-    }
-  }
-  flush();
-  return entries;
-}
-
-function parseMapEntries(text) {
-  if (isLldMapText(text)) return parseLldMapEntries(text);
-  const lines = String(text || '').split(/\r?\n/);
-  const entries = [];
-  let pendingSection = '';
-  for (const raw of lines) {
-    const line = raw || '';
-    const full = line.match(/^\s+\.(\S+)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+(.+)$/);
-    if (full) {
-      const entry = buildMapEntry(full[1], full[2], full[3], full[4]);
-      if (entry) entries.push(entry);
-      pendingSection = '';
-      continue;
-    }
-    const header = line.match(/^\s+\.(\S+)\s*$/);
-    if (header) {
-      pendingSection = header[1];
-      continue;
-    }
-    const cont = line.match(/^\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+(.+)$/);
-    if (pendingSection && cont) {
-      const entry = buildMapEntry(pendingSection, cont[1], cont[2], cont[3]);
-      if (entry) entries.push(entry);
-      pendingSection = '';
-    }
-  }
-  return entries;
-}
-
-function buildMapEntry(sectionName, addrHex, sizeHex, tail) {
-  const size = parseInt(sizeHex, 16);
-  if (!Number.isFinite(size) || size <= 0) return null;
-  const address = parseInt(addrHex, 16);
-  const objectMatch = (tail || '').match(/^(.*?)(?:\s+\(([^()]+)\))?\s*$/);
-  const objectFile = objectMatch ? String(objectMatch[1] || '').trim() : String(tail || '').trim();
-  const symSuffix = objectMatch && objectMatch[2] ? objectMatch[2].trim() : '';
-  const raw = sectionName.startsWith('.') ? sectionName.slice(1) : sectionName;
-  const dotIdx = raw.indexOf('.');
-  const root = dotIdx >= 0 ? raw.slice(0, dotIdx) : raw;
-  const symbol = dotIdx >= 0 ? raw.slice(dotIdx + 1) : raw;
-  return {
-    root,
-    section: sectionName,
-    symbol: symSuffix || symbol,
-    address,
-    size,
-    objectFile
   };
 }
 

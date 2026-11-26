@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
+const mapParser = require('../src/features/inspector-map');
 
 // Map produced by ch32-riscv-ug:ch32rv 0.15.0 (clang + lld + LTO) for CH32X035, truncated after .debug_line.
 const LLD_MAP = fs.readFileSync(path.join(__dirname, 'fixtures', 'lld-clang.map'), 'utf8');
@@ -42,9 +43,9 @@ function load() {
 
 test('lld map files are detected and parsed into input-section entries', () => {
   const context = load();
-  assert.equal(context.isLldMapText(LLD_MAP), true);
-  assert.equal(context.isLldMapText(GNU_MAP), false);
-  const entries = context.parseMapEntries(LLD_MAP);
+  assert.equal(mapParser.isLldMapText(LLD_MAP), true);
+  assert.equal(mapParser.isLldMapText(GNU_MAP), false);
+  const entries = mapParser.parseMapEntries(LLD_MAP);
   const find = symbol => entries.find(e => e.symbol === symbol);
   const main = find('main');
   assert.equal(main.root, 'text');
@@ -62,13 +63,13 @@ test('lld map files are detected and parsed into input-section entries', () => {
 
 test('lld merged globals are split into their sized symbols', () => {
   const context = load();
-  const bss = context.parseMapEntries(LLD_MAP).filter(e => e.root === 'bss');
+  const bss = mapParser.parseMapEntries(LLD_MAP).filter(e => e.root === 'bss');
   assert.deepEqual([...bss.map(e => `${e.symbol}:${e.size}`)], ['ch32rv_systick_base:4', 'ch32rv_systick_base_hi:4', 'ch32rv_millis_counter:4']);
 });
 
 test('lld linker assignments and linker-only sections are ignored', () => {
   const context = load();
-  const entries = context.parseMapEntries(LLD_MAP);
+  const entries = mapParser.parseMapEntries(LLD_MAP);
   assert.equal(entries.some(e => e.section.startsWith('. =') || e.objectFile.startsWith('PROVIDE')), false);
   assert.equal(entries.some(e => e.section === '.symtab' || e.section === '.strtab'), false);
   assert.equal(entries.some(e => e.symbol.startsWith('.L') || e.symbol.startsWith('$')), false);
@@ -76,7 +77,7 @@ test('lld linker assignments and linker-only sections are ignored', () => {
 
 test('GNU ld map parsing is unchanged', () => {
   const context = load();
-  const entries = context.parseMapEntries(GNU_MAP);
+  const entries = mapParser.parseMapEntries(GNU_MAP);
   assert.deepEqual([...entries.map(e => `${e.root}/${e.symbol}/${e.size}`)], ['text/setup/16', 'text/_Z4loopv/36']);
 });
 

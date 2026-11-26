@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
+const monitorConfig = require('../src/features/monitor-config');
 
 // Real output of `arduino-cli monitor -p COM1 -l serial -b esp32:esp32:esp32 --describe --json` (trimmed).
 const DESCRIBE_JSON = JSON.stringify({
@@ -39,39 +40,39 @@ function load(state = {}) {
 
 test('parseMonitorDescribeJson extracts ids, enum values and board defaults', () => {
   const { context } = load();
-  const settings = context.parseMonitorDescribeJson(DESCRIBE_JSON);
+  const settings = monitorConfig.parseMonitorDescribeJson(DESCRIBE_JSON);
   assert.deepEqual([...settings.map(s => s.id)], ['baudrate', 'bits', 'dtr', 'parity', 'rts', 'stop_bits']);
   const dtr = settings.find(s => s.id === 'dtr');
   assert.equal(dtr.label, 'DTR');
   assert.deepEqual([...dtr.values], ['on', 'off']);
   assert.equal(dtr.defaultValue, 'off');
-  assert.equal(context.parseMonitorDescribeJson('{"error":"No monitor available"}').length, 0);
-  assert.equal(context.parseMonitorDescribeJson('not json').length, 0);
+  assert.equal(monitorConfig.parseMonitorDescribeJson('{"error":"No monitor available"}').length, 0);
+  assert.equal(monitorConfig.parseMonitorDescribeJson('not json').length, 0);
 });
 
 test('buildMonitorConfigArg joins baudrate with sorted, sanitized overrides', () => {
   const { context } = load();
-  assert.equal(context.buildMonitorConfigArg('115200', {}), 'baudrate=115200');
+  assert.equal(monitorConfig.buildMonitorConfigArg('115200', {}), 'baudrate=115200');
   assert.equal(
-    context.buildMonitorConfigArg('115200', { parity: 'even', dtr: 'off', baudrate: '9600', bad: 'a,b', 'sp ace': 'x' }),
+    monitorConfig.buildMonitorConfigArg('115200', { parity: 'even', dtr: 'off', baudrate: '9600', bad: 'a,b', 'sp ace': 'x' }),
     'baudrate=115200,dtr=off,parity=even'
   );
 });
 
 test('formatMonitorConfigSummary renders frame format and control lines compactly', () => {
   const { context } = load();
-  assert.equal(context.formatMonitorConfigSummary({}), '');
-  assert.equal(context.formatMonitorConfigSummary({ parity: 'even' }), '8E1');
-  assert.equal(context.formatMonitorConfigSummary({ bits: '7', stop_bits: '2', dtr: 'off', rts: 'on' }), '7N2 DTR:off RTS:on');
-  assert.equal(context.formatMonitorConfigSummary({ custom: 'x' }), 'custom=x');
+  assert.equal(monitorConfig.formatMonitorConfigSummary({}), '');
+  assert.equal(monitorConfig.formatMonitorConfigSummary({ parity: 'even' }), '8E1');
+  assert.equal(monitorConfig.formatMonitorConfigSummary({ bits: '7', stop_bits: '2', dtr: 'off', rts: 'on' }), '7N2 DTR:off RTS:on');
+  assert.equal(monitorConfig.formatMonitorConfigSummary({ custom: 'x' }), 'custom=x');
 });
 
 test('getPortConfigFromSketchYamlText reads every port_config entry of the profile', () => {
   const { context } = load();
   const yaml = 'profiles:\n  dev:\n    fqbn: esp32:esp32:esp32\n    port_config:\n      baudrate: 115200\n      dtr: "off"\n      parity: even\n  other:\n    fqbn: arduino:avr:uno\n';
-  assert.deepEqual({ ...context.getPortConfigFromSketchYamlText(yaml, 'dev') }, { baudrate: '115200', dtr: 'off', parity: 'even' });
-  assert.equal(context.getPortConfigFromSketchYamlText(yaml, 'other'), null);
-  assert.deepEqual({ ...context.normalizeMonitorConfig(context.getPortConfigFromSketchYamlText(yaml, 'dev')) }, { dtr: 'off', parity: 'even' });
+  assert.deepEqual({ ...monitorConfig.getPortConfigFromSketchYamlText(yaml, 'dev') }, { baudrate: '115200', dtr: 'off', parity: 'even' });
+  assert.equal(monitorConfig.getPortConfigFromSketchYamlText(yaml, 'other'), null);
+  assert.deepEqual({ ...monitorConfig.normalizeMonitorConfig(monitorConfig.getPortConfigFromSketchYamlText(yaml, 'dev')) }, { dtr: 'off', parity: 'even' });
 });
 
 test('describeMonitorSettings falls back to the CLI with the FQBN when gRPC fails, and caches the result', async () => {
