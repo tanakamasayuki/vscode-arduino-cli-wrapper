@@ -74,10 +74,11 @@ test('getPortConfigFromSketchYamlText reads every port_config entry of the profi
   assert.deepEqual({ ...context.normalizeMonitorConfig(context.getPortConfigFromSketchYamlText(yaml, 'dev')) }, { dtr: 'off', parity: 'even' });
 });
 
-test('describeMonitorSettings queries the serial monitor with the FQBN and caches the result', async () => {
+test('describeMonitorSettings falls back to the CLI with the FQBN when gRPC fails, and caches the result', async () => {
   const { context } = load({ 'arduino-cli.selectedPort': '/dev/ttyUSB0', 'arduino-cli.selectedFqbn': 'esp32:esp32:esp32' });
   const calls = [];
   context.getConfig = () => ({ exe: 'arduino-cli', extra: [] });
+  context.withDefaultInstance = async () => { throw new Error('daemon unavailable'); };
   context.runCliForJson = async (exe, args) => { calls.push([exe, ...args]); return DESCRIBE_JSON; };
   const first = await context.describeMonitorSettings();
   const second = await context.describeMonitorSettings();
@@ -92,6 +93,7 @@ test('describeMonitorSettings does not cache failures', async () => {
   const { context } = load({ 'arduino-cli.selectedPort': '/dev/ttyUSB0' });
   let n = 0;
   context.getConfig = () => ({ exe: 'arduino-cli', extra: [] });
+  context.withDefaultInstance = async () => { throw new Error('daemon unavailable'); };
   context.runCliForJson = async () => { n += 1; throw new Error('exit 1'); };
   assert.equal(await context.describeMonitorSettings(), undefined);
   assert.equal(await context.describeMonitorSettings(), undefined);
@@ -118,7 +120,30 @@ test('describeMonitorSettings leaves protocol-prefixed ports to discovery', asyn
   const { context } = load({ 'arduino-cli.selectedPort': 'wchlink://0123456789AB' });
   const calls = [];
   context.getConfig = () => ({ exe: 'arduino-cli', extra: [] });
+  context.withDefaultInstance = async () => { throw new Error('gRPC must not be used without a protocol'); };
   context.runCliForJson = async (exe, args) => { calls.push([...args]); return DESCRIBE_JSON; };
   await context.describeMonitorSettings();
   assert.deepEqual(calls[0], ['monitor', '-p', 'wchlink://0123456789AB', '--describe', '--json']);
+});
+
+test('describeMonitorSettings uses gRPC EnumerateMonitorPortSettings for serial ports', async () => {
+  const { context } = load({ 'arduino-cli.selectedPort': '/dev/ttyUSB0', 'arduino-cli.selectedFqbn': 'esp32:esp32:esp32' });
+  const requests = [];
+  const fakeClient = {
+    unary: async (method, req) => {
+      requests.push([method, req]);
+      return { settings: [
+        { settingId: 'baudrate', label: 'Baudrate', type: 'enum', enumValues: ['9600', '115200'], value: '9600' },
+        { settingId: 'dtr', label: 'DTR', type: 'enum', enumValues: ['on', 'off'], value: 'off' }
+      ] };
+    }
+  };
+  context.getConfig = () => ({ exe: 'arduino-cli', extra: [] });
+  context.withDefaultInstance = async (fn) => fn(fakeClient, { id: 7 });
+  context.runCliForJson = async () => { throw new Error('CLI must not be used'); };
+  const settings = await context.describeMonitorSettings();
+  assert.deepEqual(settings.map(s => `${s.id}=${s.defaultValue}`), ['baudrate=9600', 'dtr=off']);
+  assert.deepEqual(settings[0].values, ['9600', '115200']);
+  assert.equal(requests[0][0], 'enumerateMonitorPortSettings');
+  assert.deepEqual(JSON.parse(JSON.stringify(requests[0][1])), { instance: { id: 7 }, portProtocol: 'serial', fqbn: 'esp32:esp32:esp32' });
 });

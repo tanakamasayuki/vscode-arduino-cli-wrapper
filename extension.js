@@ -4,6 +4,9 @@ const vscode = require('vscode');
 const sketchTool = require('./sketch-tool-adapter');
 const sketchDocuments = require('./sketch-document')(vscode);
 const cliInstaller = require('./cli-installer');
+const { ArduinoService } = require('./src/cli/service');
+const arduinoProto = require('./src/cli/proto');
+const grpcConvert = require('./src/cli/convert');
 const YAML = require('yaml');
 const cp = require('child_process');
 const fs = require('fs');
@@ -253,6 +256,8 @@ const MSG = {
     cliCheckStart: '[cli] Checking arduino-cli…',
     cliCheckOk: '[cli] OK: arduino-cli {version}',
     cliCheckFail: '[cli] Failed to run arduino-cli. Please configure arduino-cli-wrapper.path or install arduino-cli.',
+    daemonExited: '[daemon] arduino-cli daemon exited unexpectedly ({code}); it restarts on the next request.',
+    cliManagedProtoFail: '[cli] Could not download gRPC definitions for arduino-cli {version} ({msg}); using the bundled ones.',
     cliManagedUnsupported: '[cli] Automatic download is not available for {platform}. Install arduino-cli manually and set arduino-cli-wrapper.path.',
     cliManagedCheckFail: '[cli] Failed to check the latest arduino-cli: {msg}',
     cliManagedUpToDate: 'arduino-cli is up to date ({version}).',
@@ -993,6 +998,8 @@ const MSG = {
     cliCheckStart: '[cli] arduino-cli を確認中…',
     cliCheckOk: '[cli] OK: arduino-cli {version}',
     cliCheckFail: '[cli] arduino-cli の実行に失敗しました。arduino-cli のインストールまたは設定 (arduino-cli-wrapper.path) を行ってください。',
+    daemonExited: '[daemon] arduino-cli daemon が予期せず終了しました ({code})。次の要求で再起動します。',
+    cliManagedProtoFail: '[cli] arduino-cli {version} の gRPC 定義を取得できませんでした ({msg})。同梱の定義を使います。',
     cliManagedUnsupported: '[cli] {platform} では自動ダウンロードを利用できません。arduino-cli を手動でインストールし、arduino-cli-wrapper.path を設定してください。',
     cliManagedCheckFail: '[cli] arduino-cli の最新版の確認に失敗しました: {msg}',
     cliManagedUpToDate: 'arduino-cli は最新です ({version})。',
@@ -2636,6 +2643,7 @@ const MANAGED_CLI_FLAVORS = Object.freeze({
     getTarget: () => cliInstaller.getPlatformTarget(),
     getInstallRoot: async () => getManagedCliInstallRoot(),
     setExe: (p) => { managedCliExe = p; },
+    fetchProto: true,
     label: ''
   },
   windows: {
@@ -2725,6 +2733,12 @@ async function runEnsureManagedCli(flavor, options = {}) {
         }
       });
     });
+    if (flavor.fetchProto) {
+      // Version-matched gRPC definitions; the bundled copy is used when this fails.
+      try { await cliInstaller.installProto({ version: latest, installRoot }); } catch (err) {
+        channel.appendLine(t('cliManagedProtoFail', { version: latest, msg: err && err.message ? err.message : String(err) }));
+      }
+    }
     await extContext.globalState.update(flavor.stateKey, { version: latest, path: exePath, checkedAt: Date.now() });
     flavor.setExe(exePath);
     cliReadyCache.clear();
@@ -2742,6 +2756,45 @@ async function runEnsureManagedCli(flavor, options = {}) {
     if (force || !installed) vscode.window.showWarningMessage(msg);
     return !!installed;
   }
+}
+
+/** Proto root matching the managed CLI version, if it was downloaded ('' otherwise). */
+function getManagedProtoRoot() {
+  const state = extContext ? (extContext.globalState.get(STATE_MANAGED_CLI, {}) || {}) : {};
+  const root = getManagedCliInstallRoot();
+  if (!state.version || !root || !isManagedCliEnabled()) return '';
+  return path.join(root, state.version, 'proto');
+}
+
+let arduinoService = null;
+
+/**
+ * Shared gRPC access to the native arduino-cli daemon (started on first use).
+ * Not used for Windows COM ports from WSL, which still run arduino-cli.exe directly.
+ */
+function getArduinoService() {
+  if (arduinoService) return arduinoService;
+  arduinoService = new ArduinoService({
+    resolveExe: () => getConfig().exe || 'arduino-cli',
+    resolveGlobalArgs: () => getConfig().extra,
+    resolveProtoRoot: () => arduinoProto.resolveProtoRoot([getManagedProtoRoot()])
+  });
+  arduinoService.on('exit', (info) => {
+    if (!info || info.expected) return;
+    getOutput().appendLine(t('daemonExited', { code: info.code == null ? (info.signal || '?') : info.code }));
+  });
+  return arduinoService;
+}
+
+/**
+ * Run `fn(client, instance)` against the default (non-profile) instance.
+ * Ensures the CLI is ready first; rejects when the daemon cannot be used.
+ */
+async function withDefaultInstance(fn) {
+  const service = getArduinoService();
+  const client = await service.getClient();
+  const { instance } = await service.getInstance();
+  return fn(client, instance);
 }
 
 /** Command: check for a newer arduino-cli now and install it. */
@@ -8840,7 +8893,9 @@ async function embedAssetsForSketch(sketchDir, options = {}) {
  * VS Code shutdown hook. Dispose resources created by the extension.
  */
 function deactivate() {
+  const pending = arduinoService ? arduinoService.dispose().catch(() => { }) : undefined;
   if (output) output.dispose();
+  return pending;
 }
 
 module.exports = { activate, deactivate };
@@ -9599,7 +9654,23 @@ async function describeMonitorSettings(options = {}) {
   args.push('--describe', '--json');
   if (useWindowsCli) args = await convertArgsForWindowsCli(args);
   const entry = {};
+  // The daemon needs an explicit protocol; serial ports on this host use gRPC,
+  // other cases (Windows COM ports from WSL, discovered protocols) run the CLI.
+  const grpcProtocol = (!useWindowsCli && !portContainsIpAddress(port) && !port.includes('://')) ? 'serial' : '';
   entry.promise = (async () => {
+    if (grpcProtocol) {
+      try {
+        const response = await withDefaultInstance((client, instance) => client.unary('enumerateMonitorPortSettings', { instance, portProtocol: grpcProtocol, fqbn }));
+        const settings = grpcConvert.monitorSettingsFromGrpc(response);
+        if (settings.length) {
+          entry.value = settings;
+          return settings;
+        }
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err || 'unknown');
+        getOutput().appendLine(t('monitorConfigDescribeFail', { msg: `${msg} (gRPC; retrying with the CLI)` }));
+      }
+    }
     try {
       const out = await runCliForJson(exe, args, getOutput());
       const settings = parseMonitorDescribeJson(out);
