@@ -4993,12 +4993,24 @@ async function detectBuildPathForCompile(exe, baseArgs, args, sketchDir) {
   return '';
 }
 
+let cpptoolsMissingNotified = false;
+
 async function ensureCompileCommandsSetting(sketchDir) {
   try {
     const sketchUri = vscode.Uri.file(sketchDir);
     const folder = vscode.workspace.getWorkspaceFolder(sketchUri);
     const target = folder ? vscode.ConfigurationTarget.WorkspaceFolder : vscode.ConfigurationTarget.Workspace;
     const config = vscode.workspace.getConfiguration(undefined, folder ? folder.uri : sketchUri);
+    // The setting is contributed by the Microsoft C/C++ extension; when it is not
+    // installed/enabled in this environment (e.g. only on the Windows side of WSL),
+    // VS Code rejects the write. compile_commands.json is still generated.
+    if (!config.inspect('C_Cpp.default.compileCommands')) {
+      if (!cpptoolsMissingNotified) {
+        cpptoolsMissingNotified = true;
+        getOutput().appendLine(t('compileCommandsCpptoolsMissing'));
+      }
+      return false;
+    }
     const current = config.get('C_Cpp.default.compileCommands');
     if (current === '.vscode/compile_commands.json') return false;
     await config.update('C_Cpp.default.compileCommands', '.vscode/compile_commands.json', target);
