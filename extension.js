@@ -10,6 +10,7 @@ const grpcConvert = require('./src/cli/convert');
 const grpcProgress = require('./src/cli/progress');
 const grpcCompile = require('./src/cli/compile');
 const grpcUpload = require('./src/cli/upload');
+const grpcMonitor = require('./src/cli/monitor');
 const YAML = require('yaml');
 const cp = require('child_process');
 const fs = require('fs');
@@ -69,6 +70,8 @@ const CANCELLED_ERROR_CODE = 'ECANCELLED';
 let notificationProgressActive = false;
 let notificationProgressToken = null;
 let monitorTerminal;
+/** gRPC monitor session behind monitorTerminal (null when the CLI monitor is used). */
+let activeMonitorSession = null;
 // Log terminal (ANSI capable, no command execution)
 let logTerminal;
 let logTermWriteEmitter;
@@ -261,6 +264,9 @@ const MSG = {
     cliCheckFail: '[cli] Failed to run arduino-cli. Please configure arduino-cli-wrapper.path or install arduino-cli.',
     indexUpdateFailed: 'Some package/library indexes could not be downloaded. Check the URLs above and your network.',
     compileViaDaemon: '(compiling via arduino-cli daemon)',
+    monitorConnecting: 'Connecting to {port} ({config}). Press Ctrl+C or close the terminal to exit.',
+    monitorOpenFailed: 'Failed to open the monitor: {msg}',
+    monitorClosed: 'Monitor closed.',
     daemonFallback: '[daemon] {op} via gRPC failed ({msg}); running the CLI instead.',
     daemonExited: '[daemon] arduino-cli daemon exited unexpectedly ({code}); it restarts on the next request.',
     cliManagedProtoFail: '[cli] Could not download gRPC definitions for arduino-cli {version} ({msg}); using the bundled ones.',
@@ -1006,6 +1012,9 @@ const MSG = {
     cliCheckFail: '[cli] arduino-cli の実行に失敗しました。arduino-cli のインストールまたは設定 (arduino-cli-wrapper.path) を行ってください。',
     indexUpdateFailed: '一部のパッケージ／ライブラリのインデックスを取得できませんでした。上記の URL とネットワークを確認してください。',
     compileViaDaemon: '(arduino-cli daemon でビルドしています)',
+    monitorConnecting: '{port} に接続しています ({config})。Ctrl+C またはターミナルを閉じると終了します。',
+    monitorOpenFailed: 'モニターを開けませんでした: {msg}',
+    monitorClosed: 'モニターを終了しました。',
     daemonFallback: '[daemon] gRPC での {op} に失敗しました ({msg})。CLI で実行します。',
     daemonExited: '[daemon] arduino-cli daemon が予期せず終了しました ({code})。次の要求で再起動します。',
     cliManagedProtoFail: '[cli] arduino-cli {version} の gRPC 定義を取得できませんでした ({msg})。同梱の定義を使います。',
@@ -9766,6 +9775,7 @@ async function commandSetBaud(required) {
     return false;
   }
   updateStatusBar();
+  applySettingsToActiveMonitor();
   vscode.window.setStatusBarMessage(t('statusSetBaud', { baud }), 2000);
   return true;
 }
@@ -10100,6 +10110,7 @@ async function commandSetMonitorConfig() {
   }
   if (changed) {
     updateStatusBar();
+    applySettingsToActiveMonitor();
     const summary = formatMonitorConfigSummary(getStoredMonitorConfig());
     vscode.window.setStatusBarMessage(t('monitorConfigApplied', { summary: summary || t('monitorConfigDefault') }), 2000);
   }
@@ -10210,6 +10221,7 @@ async function commandMonitor(options = {}) {
   let args = [...baseArgs, 'monitor', '-p', port, '--config', configArg];
 
   const useWindowsCli = shouldUseWindowsSerial(portInfo);
+  if (!useWindowsCli && await openGrpcMonitorTerminal({ port, baud, overrides: getStoredMonitorConfig() })) return;
   let exe = cfg.exe || 'arduino-cli';
   if (useWindowsCli) {
     exe = await resolveWindowsCliExecutable(getOutput());
@@ -10224,6 +10236,76 @@ async function commandMonitor(options = {}) {
   const exeForTerminal = needsPwshCallOperator() ? `& ${quoteArg(exe)}` : `${quoteArg(exe)}`;
   const cmd = `${exeForTerminal} ${args.map(quoteArg).join(' ')}`;
   monitorTerminal.sendText(cmd);
+}
+
+/**
+ * Open the serial monitor as a pseudoterminal backed by the gRPC Monitor stream.
+ * Returns false (so the CLI monitor is used) when the daemon or the port
+ * protocol cannot be determined; port errors are shown in the terminal itself.
+ */
+async function openGrpcMonitorTerminal({ port, baud, overrides }) {
+  let client;
+  let entry;
+  let fqbn = '';
+  let monitorPort;
+  try {
+    const service = getArduinoService();
+    client = await service.getClient();
+    entry = await service.getInstance();
+    try { fqbn = await resolveMonitorFqbn(); } catch (_) { fqbn = ''; }
+    let detected = null;
+    try {
+      detected = grpcUpload.findPortInBoardList(await client.unary('boardList', { instance: entry.instance, timeout: '1000' }), port, '');
+    } catch (_) { detected = null; }
+    if (detected) monitorPort = detected;
+    else if (!port.includes('://') && !portContainsIpAddress(port)) monitorPort = { address: port, protocol: 'serial' };
+    else return false; // unknown protocol: let the CLI discover it
+  } catch (err) {
+    getOutput().appendLine(t('daemonFallback', { op: 'monitor', msg: err && err.message ? err.message : String(err) }));
+    return false;
+  }
+
+  const settings = { baudrate: String(baud), ...(overrides || {}) };
+  const writeEmitter = new vscode.EventEmitter();
+  const closeEmitter = new vscode.EventEmitter();
+  const write = (text) => writeEmitter.fire(text);
+  const decoder = new TextDecoder('utf-8');
+  const session = new grpcMonitor.MonitorSession({ client, instance: entry.instance, port: monitorPort, fqbn, settings });
+  const editor = grpcMonitor.createLineEditor({
+    echo: write,
+    send: (line) => session.send(line),
+    interrupt: () => { session.close(); closeEmitter.fire(); }
+  });
+  session.on('data', (buf) => write(grpcMonitor.toTerminalText(decoder.decode(buf, { stream: true }))));
+  session.on('error', (message) => write(`\r\n${ANSI.red}${message}${ANSI.reset}\r\n`));
+  session.on('close', () => {
+    if (activeMonitorSession === session) activeMonitorSession = null;
+    write(`\r\n${ANSI.dim}${t('monitorClosed')}${ANSI.reset}\r\n`);
+  });
+  const pty = {
+    onDidWrite: writeEmitter.event,
+    onDidClose: closeEmitter.event,
+    open: () => {
+      const config = Object.entries(settings).map(([k, v]) => `${k}=${v}`).join(', ');
+      write(`${ANSI.dim}${t('monitorConnecting', { port: monitorPort.address, config })}${ANSI.reset}\r\n`);
+      session.open().then(
+        () => { activeMonitorSession = session; },
+        (err) => write(`${ANSI.red}${t('monitorOpenFailed', { msg: err && err.message ? err.message : String(err) })}${ANSI.reset}\r\n`)
+      );
+    },
+    close: () => { session.close(); if (activeMonitorSession === session) activeMonitorSession = null; },
+    handleInput: (data) => editor.handle(data)
+  };
+  monitorTerminal = vscode.window.createTerminal({ name: `${OUTPUT_NAME} Monitor`, pty });
+  monitorTerminal.show(true);
+  return true;
+}
+
+/** Apply the current baudrate and monitor settings to an open gRPC monitor without reconnecting. */
+function applySettingsToActiveMonitor() {
+  if (!activeMonitorSession) return;
+  const baud = extContext?.workspaceState.get(STATE_BAUD, '115200') || '115200';
+  activeMonitorSession.configure({ baudrate: String(baud), ...getStoredMonitorConfig() });
 }
 
 /**
