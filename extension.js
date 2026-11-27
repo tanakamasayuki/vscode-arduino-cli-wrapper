@@ -712,6 +712,26 @@ const sketchYamlReadFeature = require('./src/core/sketch-yaml-read')({
   trackChildCancellation: (...args) => trackChildCancellation(...args),
   get vscode() { return vscode; },
 });
+const filesFeature = require('./src/core/files')({
+  createCancellationError: (...args) => createCancellationError(...args),
+  normalizeIncludePath: (...args) => normalizeIncludePath(...args),
+  t: (...args) => t(...args),
+  trackChildCancellation: (...args) => trackChildCancellation(...args),
+  get BUILD_DIR_NAME() { return BUILD_DIR_NAME; },
+  get vscode() { return vscode; },
+});
+function filterUrisOutsideBuild(...args) { return filesFeature.filterUrisOutsideBuild(...args); }
+function getDocumentLines(...args) { return filesFeature.getDocumentLines(...args); }
+function getRelevantWorkspaceFolder(...args) { return filesFeature.getRelevantWorkspaceFolder(...args); }
+function pickInoFromWorkspace(...args) { return filesFeature.pickInoFromWorkspace(...args); }
+function pathExists(...args) { return filesFeature.pathExists(...args); }
+function writeTextFile(...args) { return filesFeature.writeTextFile(...args); }
+function readTextFile(...args) { return filesFeature.readTextFile(...args); }
+function workspaceRelativePath(...args) { return filesFeature.workspaceRelativePath(...args); }
+function isWorkspaceFile(...args) { return filesFeature.isWorkspaceFile(...args); }
+function runCommandCapture(...args) { return filesFeature.runCommandCapture(...args); }
+function ensureDir(...args) { return filesFeature.ensureDir(...args); }
+function getPrimaryInoUri(...args) { return filesFeature.getPrimaryInoUri(...args); }
 function sanitizeProfileFolderName(...args) { return sketchYamlReadFeature.sanitizeProfileFolderName(...args); }
 function resolveProfileName(...args) { return sketchYamlReadFeature.resolveProfileName(...args); }
 function getFqbnFromSketchYaml(...args) { return sketchYamlReadFeature.getFqbnFromSketchYaml(...args); }
@@ -895,45 +915,6 @@ const SECRET_HEADER_NAME = 'arduino_secrets.h';
 let secretsLensProvider;
 let assetsDiagnostics;
 const assetsDiagTargets = new Map();
-
-function getPathSegments(fsPath) {
-  if (!fsPath) return [];
-  return path.normalize(String(fsPath)).split(/[\\/]+/).filter(Boolean);
-}
-
-function isHiddenDirectorySegment(segment) {
-  return typeof segment === 'string' && segment.length > 1 && segment.startsWith('.');
-}
-
-function containsHiddenDirectory(fsPath) {
-  const segments = getPathSegments(fsPath);
-  if (segments.length === 0) return false;
-  // Ignore the last segment assuming it is the filename
-  segments.pop();
-  return segments.some(isHiddenDirectorySegment);
-}
-
-function isPathInsideBuildDir(fsPath) {
-  return getPathSegments(fsPath).includes(BUILD_DIR_NAME);
-}
-
-function filterUrisOutsideBuild(uris) {
-  if (!Array.isArray(uris)) return [];
-  return uris.filter((uri) => {
-    if (!uri) return false;
-    const fsPath = typeof uri === 'string' ? uri : uri.fsPath;
-    if (!fsPath) return false;
-    return !isPathInsideBuildDir(fsPath) && !containsHiddenDirectory(fsPath);
-  });
-}
-
-function getDocumentLines(document) {
-  if (!document) return [];
-  let text = '';
-  try { text = document.getText(); } catch { text = ''; }
-  if (!text) return [];
-  return text.split(/\r?\n/);
-}
 
 async function ensureLocalBuildPath(sketchDir, profileName, fqbn) {
   if (!sketchDir) return '';
@@ -1440,15 +1421,6 @@ async function ensureCliReady(options = {}) {
   }
 }
 
-// Get the base path used to test existence when the path contains globs.
-function getGlobBase(p) {
-  if (!p) return '';
-  const s = normalizeIncludePath(p);
-  const idx = s.search(/[\*\?\[]/);
-  const base = idx >= 0 ? s.slice(0, idx) : s;
-  return base || '';
-}
-
 // Ask user to locate CLI or open settings when arduino-cli is missing.
 async function promptConfigureCli(exe, args, opts) {
   const choice = await vscode.window.showErrorMessage(
@@ -1627,73 +1599,6 @@ async function runCliCaptureOutput(args, opts = {}) {
     throw new Error(errMsg);
   }
   return result;
-}
-
-/**
- * Determine the relevant workspace folder based on the active editor
- * or a user pick when multiple workspace folders are present.
- */
-async function getRelevantWorkspaceFolder() {
-  const folders = vscode.workspace.workspaceFolders || [];
-  if (folders.length === 0) {
-    vscode.window.showErrorMessage(t('workspaceNotOpen'));
-    return undefined;
-  }
-  const active = vscode.window.activeTextEditor;
-  if (active?.document?.uri) {
-    const wf = vscode.workspace.getWorkspaceFolder(active.document.uri);
-    if (wf) return wf;
-  }
-  if (folders.length === 1) return folders[0];
-  const picked = await vscode.window.showQuickPick(
-    folders.map(f => ({ label: f.name, description: f.uri.fsPath, id: f.index })),
-    { placeHolder: t('selectWorkspace') }
-  );
-  if (!picked) return undefined;
-  return folders.find(f => f.index === picked.id);
-}
-
-/**
- * Find .ino files under the chosen workspace folder.
- * Prioritize the active editor if it is an .ino.
- * If there are multiple .ino files, ask the user to pick one.
- */
-async function pickInoFromWorkspace() {
-  const wf = await getRelevantWorkspaceFolder();
-  if (!wf) return undefined;
-  const ignore = '{node_modules,.git,build,out,dist,.vscode,.build}';
-  let files = await vscode.workspace.findFiles(
-    new vscode.RelativePattern(wf, '**/*.ino'),
-    new vscode.RelativePattern(wf, `**/${ignore}/**`),
-    200
-  );
-
-  if (!files || files.length === 0) {
-    vscode.window.showWarningMessage(t('noInoFound', { name: wf.name }));
-    return undefined;
-  }
-
-  files = files.filter((u) => !containsHiddenDirectory(u.fsPath) && !isPathInsideBuildDir(u.fsPath));
-
-  if (files.length === 0) {
-    vscode.window.showWarningMessage(t('noInoFound', { name: wf.name }));
-    return undefined;
-  }
-
-  // Prefer the active .ino file if present
-  const active = vscode.window.activeTextEditor?.document?.uri;
-  const activeInList = active && files.find(f => f.fsPath === active.fsPath);
-  if (activeInList) return active.fsPath;
-
-  if (files.length === 1) return files[0].fsPath;
-
-  const items = files.map(u => {
-    const rel = path.relative(wf.uri.fsPath, u.fsPath) || path.basename(u.fsPath);
-    return { label: rel, description: u.fsPath, value: u.fsPath };
-  }).sort((a, b) => a.label.localeCompare(b.label));
-
-  const pick = await vscode.window.showQuickPick(items, { placeHolder: t('pickIno') });
-  return pick?.value;
 }
 
 async function runCliForJson(exe, args, channel) {
@@ -2430,30 +2335,6 @@ async function resolveMonitorFqbn() {
 }
 
 /**
- * Test if a VS Code Uri exists.
- */
-async function pathExists(uri) {
-  try { await vscode.workspace.fs.stat(uri); return true; } catch { return false; }
-}
-
-/**
- * Write UTF-8 text to a VS Code Uri.
- */
-async function writeTextFile(uri, text) {
-  const enc = new TextEncoder();
-  await vscode.workspace.fs.writeFile(uri, enc.encode(text));
-}
-
-/**
- * Read UTF-8 text from a VS Code Uri.
- */
-async function readTextFile(uri) {
-  const dec = new TextDecoder();
-  const data = await vscode.workspace.fs.readFile(uri);
-  return dec.decode(data);
-}
-
-/**
  * Parse sketch.yaml if present and return `{ defaultProfile, profiles[] }`.
  * @returns {Promise<{defaultProfile:string,profiles:string[]}|null>}
  */
@@ -2706,39 +2587,6 @@ async function fetchVersionCheckMetadata(channel, options = {}) {
 }
 
 
-function workspaceRelativePath(fsPath) {
-  try {
-    const folders = vscode.workspace.workspaceFolders || [];
-    for (const folder of folders) {
-      if (!folder || !folder.uri) continue;
-      const rel = path.relative(folder.uri.fsPath, fsPath);
-      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-        return `${folder.name}/${rel.split(path.sep).join('/')}`;
-      }
-    }
-  } catch (_) { }
-  return fsPath;
-}
-
-function isWorkspaceFile(fsPath) {
-  if (!fsPath) return true;
-  try {
-    const normalized = path.normalize(fsPath);
-    if (!path.isAbsolute(normalized)) {
-      return true;
-    }
-    const folders = vscode.workspace.workspaceFolders || [];
-    for (const folder of folders) {
-      if (!folder || !folder.uri) continue;
-      const rel = path.relative(folder.uri.fsPath, normalized);
-      if (!rel || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
-        return true;
-      }
-    }
-  } catch (_) { }
-  return false;
-}
-
 
 async function pathExistsSafe(fsPath) {
   if (!fsPath) return false;
@@ -2751,58 +2599,4 @@ async function pathExistsSafe(fsPath) {
 
 const INLINE_PATH_FLAG_PREFIXES = ['-iwithprefixbefore', '-iwithprefix', '-iquote', '-isystem', '-idirafter', '-include', '-imacros', '-iprefix', '-i', '-b', '-l'];
 const SEPARATE_PATH_FLAGS = new Set(['-iwithprefixbefore', '-iwithprefix', '-iquote', '-isystem', '-idirafter', '-include', '-imacros', '-iprefix', '-i', '-b', '-l']);
-
-async function runCommandCapture(executable, args, cwd) {
-  return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    try {
-      const child = cp.spawn(executable, Array.isArray(args) ? args : [], { shell: false, cwd: cwd || undefined });
-      const wasCancelled = trackChildCancellation(child);
-      child.stdout.on('data', (d) => { stdout += d.toString(); });
-      child.stderr.on('data', (d) => { stderr += d.toString(); });
-      child.on('error', (error) => {
-        if (settled) return;
-        settled = true;
-        if (wasCancelled()) {
-          resolve({ code: null, stdout, stderr, error: createCancellationError() });
-          return;
-        }
-        resolve({ code: null, stdout, stderr, error });
-      });
-      child.on('close', (code) => {
-        if (settled) return;
-        settled = true;
-        if (wasCancelled()) {
-          resolve({ code: null, stdout, stderr, error: createCancellationError() });
-          return;
-        }
-        resolve({ code, stdout, stderr, error: null });
-      });
-    } catch (error) {
-      if (settled) return;
-      settled = true;
-      resolve({ code: null, stdout, stderr, error });
-    }
-  });
-}
-
-async function ensureDir(uri) {
-  try { await vscode.workspace.fs.createDirectory(uri); } catch { }
-}
-
-async function getPrimaryInoUri(sketchDir) {
-  const preferred = vscode.Uri.file(path.join(sketchDir, `${path.basename(sketchDir)}.ino`));
-  if (await pathExists(preferred)) return preferred;
-  try {
-    const dirEntries = await vscode.workspace.fs.readDirectory(vscode.Uri.file(sketchDir));
-    for (const [name, type] of dirEntries) {
-      if (type === vscode.FileType.File && name.toLowerCase().endsWith('.ino')) {
-        return vscode.Uri.file(path.join(sketchDir, name));
-      }
-    }
-  } catch { }
-  return null;
-}
 
