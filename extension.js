@@ -31,12 +31,6 @@ let cachedLibraryDetailsJson = null;
 let cachedLibraryDetailsFetchedAt = 0;
 let embedAssetToolPromise = null;
 
-/** Load the ESM asset package once from this CommonJS extension. */
-function getEmbedAssetTool() {
-  if (!embedAssetToolPromise) embedAssetToolPromise = import('embed-asset-tool');
-  return embedAssetToolPromise;
-}
-
 const EXTRA_FLAGS_FILENAME = '.arduino-cli-flags';
 
 const OUTPUT_NAME = 'Arduino CLI';
@@ -532,6 +526,18 @@ const sketchCommandsFeature = require('./src/features/sketch-commands')({
   set notificationProgressToken(value) { notificationProgressToken = value; },
   get vscode() { return vscode; },
 });
+const embedAssetsFeature = require('./src/features/embed-assets')({
+  pickInoFromWorkspace: (...args) => pickInoFromWorkspace(...args),
+  reportAssetsEmbedDiagnostics: (...args) => reportAssetsEmbedDiagnostics(...args),
+  showError: (...args) => showError(...args),
+  t: (...args) => t(...args),
+  get embedAssetToolPromise() { return embedAssetToolPromise; },
+  set embedAssetToolPromise(value) { embedAssetToolPromise = value; },
+  get vscode() { return vscode; },
+});
+function getEmbedAssetTool(...args) { return embedAssetsFeature.getEmbedAssetTool(...args); }
+function commandEmbedAssets(...args) { return embedAssetsFeature.commandEmbedAssets(...args); }
+function embedAssetsForSketch(...args) { return embedAssetsFeature.embedAssetsForSketch(...args); }
 function commandCompile(...args) { return sketchCommandsFeature.commandCompile(...args); }
 function commandUpload(...args) { return sketchCommandsFeature.commandUpload(...args); }
 function runUploadFor(...args) { return sketchCommandsFeature.runUploadFor(...args); }
@@ -3059,43 +3065,6 @@ async function commandExpandAllTree() {
   } catch (e) { showError(e); }
 }
 
-
-async function commandEmbedAssets() {
-  const ino = await pickInoFromWorkspace();
-  if (!ino) return;
-  await embedAssetsForSketch(path.dirname(ino), { silent: false, createDirIfMissing: true });
-}
-
-async function embedAssetsForSketch(sketchDir, options = {}) {
-  const { silent = false, createDirIfMissing = false } = options || {};
-  try {
-    const { embedSketchAssets } = await getEmbedAssetTool();
-    const results = await embedSketchAssets(sketchDir, { createDirIfMissing });
-    if (!results.length) {
-      await reportAssetsEmbedDiagnostics(sketchDir);
-      return;
-    }
-    for (const result of results) {
-      if (!silent) {
-        if (result.status === 'noAssets') {
-          vscode.window.showWarningMessage(t('embedAssetsNoAssets', {
-            assets: result.assetsPath,
-            header: result.headerPath
-          }));
-        } else {
-          vscode.window.showInformationMessage(t('embedAssetsDone', {
-            count: result.count,
-            header: result.headerPath
-          }));
-        }
-      }
-    }
-    await reportAssetsEmbedDiagnostics(sketchDir);
-  } catch (error) {
-    if (!silent) showError(error);
-    else throw error;
-  }
-}
 
 /**
  * VS Code shutdown hook. Dispose resources created by the extension.
