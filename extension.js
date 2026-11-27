@@ -657,6 +657,58 @@ const secretsCodeLensFeature = require('./src/features/secrets-codelens')({
   t: (...args) => t(...args),
   get vscode() { return vscode; },
 });
+const statusBarFeature = require('./src/ui/status-bar')({
+  filterUrisOutsideBuild: (...args) => filterUrisOutsideBuild(...args),
+  findSketchYamlEntries: (...args) => findSketchYamlEntries(...args),
+  formatStoredPortValue: (...args) => formatStoredPortValue(...args),
+  formatWarningsBadge: (...args) => formatWarningsBadge(...args),
+  getConfig: (...args) => getConfig(...args),
+  getPortConfigBaudFromSketchYaml: (...args) => getPortConfigBaudFromSketchYaml(...args),
+  getPortFromSketchYaml: (...args) => getPortFromSketchYaml(...args),
+  getStoredMonitorConfig: (...args) => getStoredMonitorConfig(...args),
+  getStoredPortInfo: (...args) => getStoredPortInfo(...args),
+  getVerboseLabel: (...args) => getVerboseLabel(...args),
+  getWarningsLevelLabel: (...args) => getWarningsLevelLabel(...args),
+  isNoPortSelected: (...args) => isNoPortSelected(...args),
+  matchLocalPortRule: (...args) => matchLocalPortRule(...args),
+  readTextFile: (...args) => readTextFile(...args),
+  setStoredMonitorConfig: (...args) => setStoredMonitorConfig(...args),
+  t: (...args) => t(...args),
+  get PORT_NONE_SENTINEL() { return PORT_NONE_SENTINEL; },
+  get STATE_BAUD() { return STATE_BAUD; },
+  get STATE_FQBN() { return STATE_FQBN; },
+  get STATE_LAST_PROFILE() { return STATE_LAST_PROFILE; },
+  get STATE_PORT() { return STATE_PORT; },
+  get STATE_SELECTED_PROFILE() { return STATE_SELECTED_PROFILE; },
+  get STATE_SELECTED_SKETCH() { return STATE_SELECTED_SKETCH; },
+  get _isJa() { return _isJa; },
+  get _isWslEnv() { return _isWslEnv; },
+  get extContext() { return extContext; },
+  set extContext(value) { extContext = value; },
+  get statusBaud() { return statusBaud; },
+  set statusBaud(value) { statusBaud = value; },
+  get statusBuild() { return statusBuild; },
+  set statusBuild(value) { statusBuild = value; },
+  get statusFqbn() { return statusFqbn; },
+  set statusFqbn(value) { statusFqbn = value; },
+  get statusMonitor() { return statusMonitor; },
+  set statusMonitor(value) { statusMonitor = value; },
+  get statusMonitorConfig() { return statusMonitorConfig; },
+  set statusMonitorConfig(value) { statusMonitorConfig = value; },
+  get statusPort() { return statusPort; },
+  set statusPort(value) { statusPort = value; },
+  get statusUpload() { return statusUpload; },
+  set statusUpload(value) { statusUpload = value; },
+  get statusWarnings() { return statusWarnings; },
+  set statusWarnings(value) { statusWarnings = value; },
+  get vscode() { return vscode; },
+});
+function detectSketchDirForStatus(...args) { return statusBarFeature.detectSketchDirForStatus(...args); }
+function hasInoInWorkspace(...args) { return statusBarFeature.hasInoInWorkspace(...args); }
+function getSelectedProfileState(...args) { return statusBarFeature.getSelectedProfileState(...args); }
+function applyProfileSerialSettings(...args) { return statusBarFeature.applyProfileSerialSettings(...args); }
+function clearSelectedProfile(...args) { return statusBarFeature.clearSelectedProfile(...args); }
+function updateStatusBar(...args) { return statusBarFeature.updateStatusBar(...args); }
 
 const ArduinoSecretsCodeLensProvider = secretsCodeLensFeature.ArduinoSecretsCodeLensProvider;
 function findSketches(...args) { return treeFeature.findSketches(...args); }
@@ -2339,97 +2391,6 @@ function deactivate() {
 
 module.exports = { activate, deactivate };
 
-/**
- * Heuristic to find a sketch directory for status bar when no editor is active.
- * Returns the directory of the first .ino in the first workspace folder.
- */
-async function detectSketchDirForStatus() {
-  const active = vscode.window.activeTextEditor?.document?.uri;
-  if (active && active.fsPath.toLowerCase().endsWith('.ino')) {
-    return path.dirname(active.fsPath);
-  }
-  const folders = vscode.workspace.workspaceFolders || [];
-  if (folders.length === 0) return undefined;
-  const wf = folders[0];
-  try {
-    const files = filterUrisOutsideBuild(
-      await vscode.workspace.findFiles(
-        new vscode.RelativePattern(wf, '**/*.ino'),
-        new vscode.RelativePattern(wf, '**/{node_modules,.git,build,out,dist,.vscode,.build}/**')
-      )
-    );
-    if (files && files.length > 0) return path.dirname(files[0].fsPath);
-  } catch { }
-  return undefined;
-}
-
-/**
- * Return true if the workspace contains at least one .ino file.
- * Avoids side effects (e.g., auto-copying sketch.yaml).
- */
-async function hasInoInWorkspace() {
-  const folders = vscode.workspace.workspaceFolders || [];
-  if (folders.length === 0) return false;
-  try {
-    const files = filterUrisOutsideBuild(
-      await vscode.workspace.findFiles(
-        '**/*.ino',
-        '**/{node_modules,.git,build,out,dist,.vscode,.build}/**',
-        1
-      )
-    );
-    return Array.isArray(files) && files.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-function getSelectedProfileState() {
-  const sketchDir = extContext?.workspaceState.get(STATE_SELECTED_SKETCH, '') || '';
-  const profile = extContext?.workspaceState.get(STATE_SELECTED_PROFILE, '') || '';
-  return { sketchDir, profile };
-}
-
-async function resolveSerialSettingsForProfile(sketchDir, profile) {
-  const rule = await matchLocalPortRule(sketchDir, profile);
-  if (rule) {
-    return { port: rule.port || '', baud: rule.baud || '' };
-  }
-  const portRaw = await getPortFromSketchYaml(sketchDir, profile);
-  const baudRaw = await getPortConfigBaudFromSketchYaml(sketchDir, profile);
-  return { port: portRaw || '', baud: baudRaw || '' };
-}
-
-async function applyProfileSerialSettings(sketchDir, profile) {
-  if (!extContext || !sketchDir || !profile) return;
-  try {
-    await extContext.workspaceState.update(STATE_LAST_PROFILE, profile);
-    const serial = await resolveSerialSettingsForProfile(sketchDir, profile);
-    const portRaw = serial.port;
-    if (typeof portRaw === 'string') {
-      const trimmed = portRaw.trim();
-      if (trimmed) {
-        if (/^(none|no[-_ ]?serial)$/i.test(trimmed)) {
-          await extContext.workspaceState.update(STATE_PORT, PORT_NONE_SENTINEL);
-        } else {
-          const hostHint = (_isWslEnv && /^com\d+/i.test(trimmed)) ? 'windows' : (_isWslEnv ? 'wsl' : 'local');
-          await extContext.workspaceState.update(STATE_PORT, formatStoredPortValue(trimmed, hostHint));
-        }
-      }
-    }
-    const baudRaw = serial.baud || await getPortConfigBaudFromSketchYaml(sketchDir, profile);
-    if (baudRaw) {
-      await extContext.workspaceState.update(STATE_BAUD, String(baudRaw));
-    }
-    // Apply the remaining port_config entries (dtr, parity, ...) when the profile defines them.
-    try {
-      const yamlText = await readTextFile(vscode.Uri.file(path.join(sketchDir, 'sketch.yaml')));
-      const portConfig = getPortConfigFromSketchYamlText(yamlText, profile);
-      if (portConfig) await setStoredMonitorConfig(portConfig);
-    } catch { /* sketch.yaml missing or unreadable */ }
-  } catch { }
-}
-
 async function rememberSelectedProfile(sketchDir, profile) {
   if (!extContext) return;
   const normalizedSketch = sketchDir ? String(sketchDir) : '';
@@ -2442,119 +2403,6 @@ async function rememberSelectedProfile(sketchDir, profile) {
   await extContext.workspaceState.update(STATE_SELECTED_PROFILE, normalizedProfile);
   await applyProfileSerialSettings(normalizedSketch, normalizedProfile);
   await updateStatusBar();
-}
-
-async function clearSelectedProfile() {
-  if (!extContext) return;
-  await extContext.workspaceState.update(STATE_SELECTED_SKETCH, '');
-  await extContext.workspaceState.update(STATE_SELECTED_PROFILE, '');
-  await updateStatusBar();
-}
-
-/**
- * Refresh status bar items (FQBN/profile, port, baud, action buttons)
- * based on current workspace and state.
- */
-async function updateStatusBar() {
-  const wf = vscode.workspace.workspaceFolders;
-  const hasWs = wf && wf.length > 0;
-  if (!hasWs) {
-    statusBuild.hide();
-    statusUpload.hide();
-    statusMonitor.hide();
-    statusFqbn.hide();
-    statusPort.hide();
-    statusBaud.hide();
-    statusMonitorConfig.hide();
-    statusWarnings.hide();
-    return;
-  }
-  const hasIno = await hasInoInWorkspace();
-  if (!hasIno) {
-    statusBuild.hide();
-    statusUpload.hide();
-    statusMonitor.hide();
-    statusFqbn.hide();
-    statusPort.hide();
-    statusBaud.hide();
-    statusMonitorConfig.hide();
-    statusWarnings.hide();
-    return;
-  }
-  const cfg = getConfig();
-  const warningsLevel = cfg && typeof cfg.warnings === 'string' ? cfg.warnings : 'none';
-  const verboseEnabled = !!(cfg && cfg.verbose);
-  let { sketchDir: selectedSketchDir, profile: selectedProfile } = getSelectedProfileState();
-  if (selectedSketchDir) {
-    try {
-      await vscode.workspace.fs.stat(vscode.Uri.file(selectedSketchDir));
-    } catch {
-      if (extContext) {
-        await extContext.workspaceState.update(STATE_SELECTED_SKETCH, '');
-        await extContext.workspaceState.update(STATE_SELECTED_PROFILE, '');
-      }
-      selectedSketchDir = '';
-      selectedProfile = '';
-    }
-  }
-  let hasSketchYamlProfiles = false;
-  if (!selectedSketchDir) {
-    try {
-      const entries = await findSketchYamlEntries();
-      hasSketchYamlProfiles = Array.isArray(entries) && entries.length > 0;
-    } catch {
-      hasSketchYamlProfiles = false;
-    }
-  }
-  const fqbn = extContext?.workspaceState.get(STATE_FQBN, '') || '';
-  const portInfo = getStoredPortInfo();
-  const portDisplay = portInfo.display;
-  const baud = extContext?.workspaceState.get(STATE_BAUD, '115200') || '115200';
-
-  if (selectedSketchDir) {
-    const sketchName = path.basename(selectedSketchDir) || 'sketch';
-    const profileLabel = selectedProfile
-      ? `${sketchName}/${selectedProfile}`
-      : `${sketchName}/${_isJa ? '未選択' : 'Not set'}`;
-    statusFqbn.text = `$(circuit-board) ${profileLabel}`;
-    statusFqbn.tooltip = selectedProfile
-      ? (_isJa ? '現在のスケッチ/プロファイル（クリックで変更）' : 'Current sketch/profile (click to change)')
-      : (_isJa ? '現在のスケッチ（プロファイル未選択）' : 'Current sketch (profile not set)');
-    statusFqbn.command = 'arduino-cli.setProfile';
-  } else if (hasSketchYamlProfiles) {
-    statusFqbn.text = _isJa ? '$(circuit-board) プロファイル: 未選択' : '$(circuit-board) Profile: Not set';
-    statusFqbn.tooltip = _isJa ? 'sketch.yaml のプロファイルを選択' : 'Pick a sketch.yaml profile';
-    statusFqbn.command = 'arduino-cli.setProfile';
-  } else {
-    statusFqbn.text = fqbn ? `$(circuit-board) ${fqbn}` : (_isJa ? '$(circuit-board) FQBN: 未選択' : '$(circuit-board) FQBN: Not set');
-    statusFqbn.tooltip = _isJa ? '現在の FQBN（クリックで変更）' : 'Current FQBN (click to change)';
-    statusFqbn.command = 'arduino-cli.setFqbn';
-  }
-
-  const portSkipped = isNoPortSelected(portInfo);
-  statusPort.text = portDisplay ? `$(plug) ${portDisplay}` : (_isJa ? '$(plug) Port: 未選択' : '$(plug) Port: Not set');
-  statusPort.tooltip = portSkipped
-    ? t('portNoSerialTooltip')
-    : (_isJa ? '現在のポート（クリックで変更）' : 'Current serial port (click to change)');
-  statusBaud.text = `$(watch) ${baud}`;
-  statusBaud.tooltip = _isJa ? '現在のボーレート（クリックで変更）' : 'Current baudrate (click to change)';
-  const monitorOverrides = getStoredMonitorConfig();
-  const monitorSummary = formatMonitorConfigSummary(monitorOverrides);
-  statusMonitorConfig.text = monitorSummary ? `$(settings-gear) ${monitorSummary}` : '$(settings-gear)';
-  statusMonitorConfig.tooltip = monitorSummary
-    ? t('monitorConfigTooltipCustom', { config: Object.keys(monitorOverrides).map(id => `${id}=${monitorOverrides[id]}`).join(', ') })
-    : t('monitorConfigTooltipDefault');
-  statusWarnings.text = `$(megaphone) ${formatWarningsBadge(warningsLevel, verboseEnabled)}`;
-  statusWarnings.tooltip = t('warningsStatusTooltip', { level: getWarningsLevelLabel(warningsLevel), verbose: getVerboseLabel(verboseEnabled) });
-  statusWarnings.command = 'arduino-cli.configureWarnings';
-  statusBuild.show();
-  statusUpload.show();
-  statusMonitor.show();
-  statusFqbn.show();
-  statusPort.show();
-  statusBaud.show();
-  statusMonitorConfig.show();
-  statusWarnings.show();
 }
 
 /** Resolve the FQBN used to query board-specific monitor defaults. */
