@@ -321,6 +321,11 @@ const commandCenterFeature = require('./src/features/command-center')({
   get grpcProgress() { return grpcProgress; },
   get vscode() { return vscode; },
 });
+const sketchYamlLintFeature = require('./src/features/sketch-yaml-lint')({
+  t: (...args) => t(...args),
+  withDefaultInstance: (...args) => withDefaultInstance(...args),
+  get vscode() { return vscode; },
+});
 const debugFeature = require('./src/features/debug')({
   getArduinoService: (...args) => getArduinoService(...args),
   commandSetFqbn: (...args) => commandSetFqbn(...args),
@@ -1577,6 +1582,7 @@ function activate(context) {
     }
   } catch (_) { lastAutoUpdateAt = 0; }
   setupIncludeOrderLint(context);
+  sketchYamlLintFeature.setupSketchYamlLint(context);
   setupArduinoSecretsSupport(context);
   setupBuildOptSupport(context);
   compileDiagnostics = vscode.languages.createDiagnosticCollection('arduinoCliCompile');

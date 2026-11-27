@@ -228,8 +228,8 @@ html/                   // Webview(必要に応じて分割)
 | P7 | 一部完了 | README / CHANGELOG(日英)を更新。リリース(版番号)は未実施 |
 
 **残っている作業**
-- Debug の `GetDebugConfig` 化: 今の方式(gRPC 経由のビルドプロパティから設定を生成)で動作しているため、実機で比較できるときに検討する
-- コアが提供するライブラリの検出(7 章): データは package index の `libraryDependencies` にあり、実例は `arduino:zephyr`(UNO Q)と mbed の nicla / portenta 4.6.0。sketch.yaml の編集とバージョンチェックは `arduino-sketch-tool` に共通化しているため、カタログがこの情報を保持するよう同パッケージ側で対応するのが適切
+- ~~Debug の `GetDebugConfig` 化~~ → 実装済み(2026-11-27)。`GetDebugConfig` の結果をビルドプロパティに重ねる方式。ch32rv で単数形 `debug.server.openocd.script` を取りこぼしていた既存の不具合も、比較の過程で見つけて修正
+- ~~コアが提供するライブラリの検出~~ → 拡張側で実装済み(2026-11-27)。gRPC の `PlatformSearch` から、インストール済みリリースの `libraryDependencies` を取得し、版を固定していないプラットフォームのプロファイルで同名ライブラリを書いている行に sketch.yaml 上で警告を出す(CLI がライブラリを自動で組み込むのはこの場合だけのため)。`arduino-sketch-tool` 側への反映は、同パッケージを更新するときに検討する
 - v2.0.0 のリリース作業(版番号、CHANGELOG の整理)
 - 移動の検証方法: 単体テスト(127 件)、未定義の識別子の静的チェック、起動テスト(全コマンドの登録)。Source Backup と Inspector は移動前後で出力を比較した
 

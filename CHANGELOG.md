@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) sketch.yaml now shows a warning on library entries that pin a library already provided by the profile's platform (for example `Arduino_RouterBridge` with `arduino:zephyr`) when that platform is not pinned. arduino-cli adds such libraries automatically for unpinned platforms, and listing them freezes the version so it stops following platform updates. Requires arduino-cli 1.6.0 or later and the daemon.
+- (JA) sketch.yaml で、プラットフォームの版を固定していないプロファイルが、そのプラットフォームに含まれるライブラリ（例: `arduino:zephyr` の `Arduino_RouterBridge`）を書いている行に警告を表示するようにしました。版を固定していないプラットフォームでは arduino-cli がこれらを自動で組み込むため、書くと版が固定されてコアの更新に追従しなくなります。arduino-cli 1.6.0 以降と daemon が必要です。
 - (EN) Debug now takes its configuration from arduino-cli's `GetDebugConfig` (the same as `arduino-cli debug --info`), so programmer-specific settings and `debug.additional_config` are applied exactly as the CLI does. It falls back to build properties when the sketch has not been built yet or the daemon is unavailable.
 - (JA) Debug の設定を arduino-cli の `GetDebugConfig`（`arduino-cli debug --info` と同じ）から取得するようにし、プログラマー別の設定や `debug.additional_config` を CLI と同じように反映するようにしました。スケッチが未ビルドの場合や daemon が使えない場合はビルドプロパティから作成します。
 - (EN) Fixed Debug ignoring the legacy single `debug.server.openocd.script` property (used by e.g. `ch32-riscv-ug:ch32rv`), which left OpenOCD without a target script.
