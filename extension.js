@@ -737,6 +737,40 @@ const compileSupportFeature = require('./src/core/compile-support')({
   set timezoneDefineCache(value) { timezoneDefineCache = value; },
   get vscode() { return vscode; },
 });
+const processFeature = require('./src/core/process')({
+  autoDetectWindowsCliExecutable: (...args) => autoDetectWindowsCliExecutable(...args),
+  getConfig: (...args) => getConfig(...args),
+  getOutput: (...args) => getOutput(...args),
+  resolveWindowsCliExecutable: (...args) => resolveWindowsCliExecutable(...args),
+  shouldAutoDetectCliFromError: (...args) => shouldAutoDetectCliFromError(...args),
+  showError: (...args) => showError(...args),
+  t: (...args) => t(...args),
+  trackChildCancellation: (...args) => trackChildCancellation(...args),
+  get ANSI() { return ANSI; },
+  get CANCELLED_ERROR_CODE() { return CANCELLED_ERROR_CODE; },
+  get PROGRESS_BUSY() { return PROGRESS_BUSY; },
+  get PROGRESS_CANCELLED() { return PROGRESS_CANCELLED; },
+  get logTermWriteEmitter() { return logTermWriteEmitter; },
+  set logTermWriteEmitter(value) { logTermWriteEmitter = value; },
+  get logTerminal() { return logTerminal; },
+  set logTerminal(value) { logTerminal = value; },
+  get notificationProgressActive() { return notificationProgressActive; },
+  set notificationProgressActive(value) { notificationProgressActive = value; },
+  get notificationProgressToken() { return notificationProgressToken; },
+  set notificationProgressToken(value) { notificationProgressToken = value; },
+  get vscode() { return vscode; },
+});
+function formatDurationSeconds(...args) { return processFeature.formatDurationSeconds(...args); }
+function isCancellationError(...args) { return processFeature.isCancellationError(...args); }
+function createCancellationError(...args) { return processFeature.createCancellationError(...args); }
+function quoteArg(...args) { return processFeature.quoteArg(...args); }
+function needsPwshCallOperator(...args) { return processFeature.needsPwshCallOperator(...args); }
+function getAnsiLogTerminal(...args) { return processFeature.getAnsiLogTerminal(...args); }
+function promptConfigureCli(...args) { return processFeature.promptConfigureCli(...args); }
+function runCli(...args) { return processFeature.runCli(...args); }
+function runWindowsCli(...args) { return processFeature.runWindowsCli(...args); }
+function runWithNotificationProgress(...args) { return processFeature.runWithNotificationProgress(...args); }
+function progressWasAborted(...args) { return processFeature.progressWasAborted(...args); }
 function ensureLocalBuildPath(...args) { return compileSupportFeature.ensureLocalBuildPath(...args); }
 function resolveCompileProperties(...args) { return compileSupportFeature.resolveCompileProperties(...args); }
 function ensureTimezoneDefines(...args) { return compileSupportFeature.ensureTimezoneDefines(...args); }
@@ -876,14 +910,6 @@ function t(key, vars) {
   const str = (_isJa ? MSG.ja[key] : MSG.en[key]) || MSG.en[key] || key;
   if (!vars) return str;
   return str.replace(/\{(\w+)\}/g, (_, k) => (vars[k] != null ? String(vars[k]) : ''));
-}
-
-function formatDurationSeconds(ms) {
-  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '0.0';
-  const seconds = ms / 1000;
-  if (seconds >= 100) return seconds.toFixed(0);
-  if (seconds >= 10) return seconds.toFixed(1);
-  return seconds.toFixed(2);
 }
 
 const DEFAULT_M5GFX_HEADERS = [
@@ -1030,16 +1056,6 @@ function getOutput() {
   return output;
 }
 
-function isCancellationError(err) {
-  return !!(err && (err === PROGRESS_CANCELLED || err.code === CANCELLED_ERROR_CODE));
-}
-
-function createCancellationError() {
-  const err = new Error(t('progressCancelledMessage'));
-  err.code = CANCELLED_ERROR_CODE;
-  return err;
-}
-
 /**
  * Report an error to both the output channel and VS Code UI toast.
  * The error is converted to a string for safety.
@@ -1054,64 +1070,11 @@ function showError(err) {
 }
 
 /**
- * Quote a CLI argument when necessary so it is safe to pass
- * to child_process without going through a shell.
- */
-function quoteArg(a) {
-  if (a === undefined || a === null) return '';
-  const s = String(a);
-  if (/^[A-Za-z0-9._:\\/-]+$/.test(s)) return s; // simple case
-  // quote and escape double quotes
-  return '"' + s.replace(/"/g, '\\"') + '"';
-}
-
-// Detect if the integrated terminal is PowerShell on Windows.
-// If so, invoking a quoted full path requires the call operator '&'.
-function needsPwshCallOperator() {
-  if (process.platform !== 'win32') return false;
-  try {
-    const termCfg = vscode.workspace.getConfiguration('terminal');
-    const rawDef = termCfg.get('integrated.defaultProfile.windows');
-    const defProfile = (rawDef ? String(rawDef) : '').toLowerCase();
-    const shellPath = String(termCfg.get('integrated.shell.windows') || '').toLowerCase(); // legacy setting
-    if (defProfile.includes('powershell')) return true;
-    if (shellPath.includes('powershell')) return true;
-    if (defProfile.includes('cmd') || defProfile.includes('command prompt')) return false;
-    if (defProfile.includes('git bash') || defProfile.includes('bash') || defProfile.includes('wsl')) return false;
-    // If no explicit defaultProfile/shell configured, VS Code defaults to PowerShell on Windows.
-    if (!defProfile && !shellPath) return true;
-  } catch (_) { /* ignore */ }
-  return false;
-}
-
-/**
  * Remove ANSI escape sequences from a string.
  * Keeps logs readable when tools emit colored output.
  */
 // stripAnsi removed per request: keep original colors
 
-// Ensure a pseudo terminal for colored logs (no command execution)
-function getAnsiLogTerminal() {
-  if (!logTerminal || logTerminal.exitStatus) {
-    logTermWriteEmitter = new vscode.EventEmitter();
-    const onDidWrite = logTermWriteEmitter.event;
-    const pty = {
-      onDidWrite,
-      open: () => { /* no-op */ },
-      close: () => { /* no-op */ }
-    };
-    logTerminal = vscode.window.createTerminal({ name: 'Arduino Logs', pty });
-  }
-  return {
-    terminal: logTerminal,
-    write(data) {
-      try {
-        const s = String(data).replace(/\r?\n/g, '\r\n');
-        logTermWriteEmitter.fire(s);
-      } catch { /* ignore */ }
-    }
-  };
-}
 const ANSI = {
   reset: '\x1b[0m', dim: '\x1b[2m', bold: '\x1b[1m',
   cyan: '\x1b[36m', yellow: '\x1b[33m', red: '\x1b[31m', green: '\x1b[32m', gray: '\x1b[90m', white: '\x1b[37m'
@@ -1432,157 +1395,6 @@ async function ensureCliReady(options = {}) {
   }
 }
 
-// Ask user to locate CLI or open settings when arduino-cli is missing.
-async function promptConfigureCli(exe, args, opts) {
-  const choice = await vscode.window.showErrorMessage(
-    t('missingCli', { exe }),
-    t('chooseExe'),
-    t('openSettings'),
-    t('installHelp')
-  );
-  if (!choice) return false;
-  if (choice === t('installHelp')) {
-    vscode.env.openExternal(vscode.Uri.parse('https://arduino.github.io/arduino-cli/latest/installation/'));
-    return false;
-  }
-  if (choice === t('openSettings')) {
-    vscode.commands.executeCommand('workbench.action.openSettings', 'arduino-cli-wrapper.path');
-    return false;
-  }
-  if (choice === t('chooseExe')) {
-    const picked = await vscode.window.showOpenDialog({
-      canSelectFiles: true,
-      canSelectFolders: false,
-      canSelectMany: false,
-      openLabel: t('chooseExe')
-    });
-    if (!picked || picked.length === 0) return false;
-    const newExe = picked[0].fsPath;
-    const target = (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0)
-      ? vscode.ConfigurationTarget.Workspace
-      : vscode.ConfigurationTarget.Global;
-    await vscode.workspace.getConfiguration().update('arduino-cli-wrapper.path', newExe, target);
-    // Offer to rerun
-    const retry = await vscode.window.showInformationMessage('arduino-cli-wrapper.path updated. Retry the command?', 'Yes', 'No');
-    if (retry === 'Yes') {
-      try {
-        await runCli(args, { ...opts, _retried: true });
-      } catch (_) { }
-    }
-    return true;
-  }
-  return false;
-}
-
-/**
- * Spawn arduino-cli with provided args.
- * - Writes the composed command to the output channel.
- * - Returns a promise that resolves/rejects with the process result.
- * - If configuration enables terminal usage, runs in the integrated terminal.
- */
-function runCli(args, opts = {}) {
-  const cfg = getConfig();
-  const exe = cfg.exe || 'arduino-cli';
-  const baseArgs = Array.isArray(cfg.extra) ? cfg.extra : [];
-  const finalArgs = [...baseArgs, ...args];
-  const channel = getOutput();
-  const displayExe = needsPwshCallOperator() ? `& ${quoteArg(exe)}` : `${quoteArg(exe)}`;
-  channel.show();
-  const displayArgs = Array.isArray(opts.logArgs)
-    ? [...baseArgs, ...opts.logArgs]
-    : finalArgs;
-  channel.appendLine(`${ANSI.cyan}$ ${displayExe} ${displayArgs.map(quoteArg).join(' ')}${ANSI.reset}`);
-  if (opts.cwd) channel.appendLine(`${ANSI.dim}(cwd: ${opts.cwd})${ANSI.reset}`);
-
-  return new Promise((resolve, reject) => {
-    const child = cp.spawn(exe, finalArgs, {
-      cwd: opts.cwd || undefined,
-      shell: false,
-    });
-    const wasCancelled = trackChildCancellation(child);
-    child.stdout.on('data', (d) => channel.append(d.toString()))
-    child.stderr.on('data', (d) => channel.append(d.toString()))
-    child.on('error', async (e) => {
-      if (isCancellationError(e) || wasCancelled()) {
-        reject(createCancellationError());
-        return;
-      }
-      if (shouldAutoDetectCliFromError(e)) {
-        // arduino-cli is missing — guide the user to configure it
-        if (!opts._retried) {
-          const detected = await autoDetectWindowsCliExecutable(channel);
-          if (detected) {
-            try {
-              const result = await runCli(args, { ...opts, _retried: true });
-              resolve(result);
-              return;
-            } catch (err) {
-              reject(err);
-              return;
-            }
-          }
-          await promptConfigureCli(exe, args, opts);
-        }
-      } else {
-        showError(e);
-      }
-      reject(e);
-    });
-    child.on('close', (code) => {
-      if (wasCancelled()) {
-        reject(createCancellationError());
-        return;
-      }
-      channel.appendLine(`${ANSI.bold}${ANSI.green}[exit ${code}]${ANSI.reset}`);
-      if (code === 0) resolve({ code });
-      else reject(new Error(`arduino-cli exited with code ${code}`));
-    });
-  });
-}
-
-async function runWindowsCli(args, opts = {}) {
-  const cfg = getConfig();
-  const exe = await resolveWindowsCliExecutable(getOutput());
-  const baseArgs = Array.isArray(cfg.extra) ? cfg.extra : [];
-  const finalArgs = [...baseArgs, ...args];
-  const channel = getOutput();
-  const displayExe = needsPwshCallOperator() ? `& ${quoteArg(exe)}` : `${quoteArg(exe)}`;
-  channel.show();
-  const displayArgs = Array.isArray(opts.logArgs)
-    ? [...baseArgs, ...opts.logArgs]
-    : finalArgs;
-  channel.appendLine(`${ANSI.cyan}$ ${displayExe} ${displayArgs.map(quoteArg).join(' ')}${ANSI.reset}`);
-  if (opts.cwd) channel.appendLine(`${ANSI.dim}(cwd: ${opts.cwd})${ANSI.reset}`);
-
-  return new Promise((resolve, reject) => {
-    const child = cp.spawn(exe, finalArgs, {
-      cwd: opts.cwd || undefined,
-      shell: false,
-    });
-    const wasCancelled = trackChildCancellation(child);
-    child.stdout.on('data', (d) => channel.append(d.toString()));
-    child.stderr.on('data', (d) => channel.append(d.toString()));
-    child.on('error', (err) => {
-      if (wasCancelled()) {
-        reject(createCancellationError());
-        return;
-      }
-      const msg = err && err.message ? err.message : String(err || 'unknown');
-      channel.appendLine(`[error] ${msg}`);
-      reject(err);
-    });
-    child.on('close', (code) => {
-      if (wasCancelled()) {
-        reject(createCancellationError());
-        return;
-      }
-      channel.appendLine(`${ANSI.bold}${ANSI.green}[exit ${code}]${ANSI.reset}`);
-      if (code === 0) resolve({ code });
-      else reject(new Error(`arduino-cli.exe exited with code ${code}`));
-    });
-  });
-}
-
 async function runCliCaptureOutput(args, opts = {}) {
   const logStdout = opts.logStdout !== false;
   const cfg = getConfig();
@@ -1752,39 +1564,6 @@ function isDaemonUnavailableError(err) {
   return err.code === 14 /* UNAVAILABLE */ || err.code === 12 /* UNIMPLEMENTED */;
 }
 
-async function runWithNotificationProgress(options, task) {
-  if (notificationProgressActive) {
-    vscode.window.showWarningMessage(t('progressBusyWarn'));
-    return PROGRESS_BUSY;
-  }
-  notificationProgressActive = true;
-  try {
-    const progressOptions = { ...(options || {}), cancellable: true };
-    return await vscode.window.withProgress(progressOptions, async (progress, token) => {
-      notificationProgressToken = token;
-      let cancelled = token?.isCancellationRequested === true;
-      let disposable;
-      if (token && typeof token.onCancellationRequested === 'function') {
-        disposable = token.onCancellationRequested(() => { cancelled = true; });
-      }
-      try {
-        const result = await task(progress, token);
-        return cancelled ? PROGRESS_CANCELLED : result;
-      } catch (err) {
-        if (cancelled || isCancellationError(err)) return PROGRESS_CANCELLED;
-        throw err;
-      } finally {
-        if (disposable && typeof disposable.dispose === 'function') {
-          try { disposable.dispose(); } catch (_) { /* ignore */ }
-        }
-        notificationProgressToken = null;
-      }
-    });
-  } finally {
-    notificationProgressActive = false;
-  }
-}
-
 function trackChildCancellation(child) {
   const token = notificationProgressToken;
   if (!child || typeof child.kill !== 'function' || !token || typeof token.onCancellationRequested !== 'function') {
@@ -1810,10 +1589,6 @@ function trackChildCancellation(child) {
   child.once('close', cleanup);
   child.once('error', cleanup);
   return () => cancelled;
-}
-
-function progressWasAborted(result) {
-  return result === PROGRESS_BUSY || result === PROGRESS_CANCELLED;
 }
 
 // Cache of parsed `compile --show-properties` output, keyed by the resolved
