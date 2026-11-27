@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Internal restructuring: the extension code is split from a single 14,000-line `extension.js` into feature modules under `src/` (CLI/daemon, features, i18n, utilities). No behavior change is intended.
+- (JA) 内部構成を整理し、1 ファイル約 14,000 行だった `extension.js` を `src/` 以下の機能別モジュール（CLI／daemon、各機能、メッセージ、共通処理）に分割しました。動作の変更は意図していません。
 - (EN) When the Microsoft C/C++ extension is not active in the current environment (for example only installed on the Windows side of WSL), the extension no longer tries to set `C_Cpp.default.compileCommands` after every build (which failed with a warning); it notes this once instead. `.vscode/compile_commands.json` is still generated.
 - (JA) 現在の環境で Microsoft C/C++ 拡張機能が有効でない場合（WSL の Windows 側にだけ入っている場合など）、ビルドのたびに `C_Cpp.default.compileCommands` を設定しようとして警告が出ていたのをやめ、1 回だけ案内を表示するようにしました。`.vscode/compile_commands.json` はこれまでどおり出力します。
 - (EN) arduino-cli now runs as a background daemon and the extension talks to it over gRPC (`arduino-cli-wrapper.useDaemon`, on by default): compile, upload, serial monitor, board listing, index updates, Command Center core/library management, build property lookups and monitor settings. Output and errors match the CLI, and every operation falls back to running the CLI when the daemon cannot be used. The library list is fetched without release details (about 6 MB instead of 80 MB). The serial monitor runs in a pseudoterminal and applies baudrate/setting changes without reconnecting. Profile information is reloaded when `sketch.yaml` changes, and the daemon restarts after additional URLs are edited. Windows COM ports from WSL still use `arduino-cli.exe`.

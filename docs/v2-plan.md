@@ -221,18 +221,15 @@ html/                   // Webview(必要に応じて分割)
 | --- | --- | --- |
 | P1 | 完了 | 管理する CLI(Linux / Windows / macOS、WSL の Windows 側 exe を含む)、1 日 1 回の更新、同じ版の proto.zip の取得 |
 | P2 | 完了 | `src/cli/`(proto / daemon / client / service)。daemon は初回利用時に起動し、異常終了時は再起動(1 分に 3 回で停止)。設定 `useDaemon` で無効化できる |
-| P3 | 一部完了 | vscode に依存しない処理を `src/` に分離: メッセージ(`src/i18n/`)、map 解析・モニター設定・タイムゾーン・esptool / パーティション・Command Center の一覧(`src/features/`)、グロブ・INI(`src/util/`)、インストーラー(`src/cli/`)。extension.js は 14,100 行 → 12,300 行、`src/` は約 3,800 行。`ArduinoBackend` の抽象化は作らず、gRPC を先に試して使えなければ CLI へ戻る方式に統一した |
+| P3 | ほぼ完了 | 機能ごとに `src/features/` へ分離(Source Backup、Upload Data、Inspector、Build Check、Examples、Local Port Rules、secrets、build_opt、Command Center、Debug、sketch.yaml ヘルパー / Version Check、ビルド / IntelliSense、モニター、Include Order Lint、ビルド・書き込みコマンド、Embed Assets、警告設定、ボード / ポート選択)。各モジュールは依存を `$` で受け取る作成関数の形で、extension.js 側は依存の受け渡しと中継関数を持つ。extension.js は 14,100 行 → 3,800 行(起動処理、ステータスバー、ツリー、CLI の実行、gRPC との仲介、管理する CLI、WSL 補助、共通のファイル処理が残る)。テストが差し替えている 22 関数は extension.js に残した |
 | P4 | 完了 | ボード一覧、インデックス更新、ディレクトリ取得、モニター設定、Command Center のコア・ライブラリ(一覧・インストール・アンインストール)。表示目的の素通しコマンド(List Boards など)は CLI のまま |
 | P5 | 完了 | Compile(--json / --show-properties も CLI と同じ出力に変換)、Upload(ポート解決も CLI と同じ手順)、Build Check、Inspector、プロパティ取得。sketch.yaml の変更時はプロファイルのインスタンスを破棄 |
 | P6 | 一部完了 | Monitor は gRPC + 疑似ターミナル(接続中の設定変更に対応)。**Debug は `GetDebugConfig` に置き換えず**、gRPC 経由のプロパティ取得で動かす(実機で確認できないまま約 540 行を書き換えるのは危険なため) |
 | P7 | 一部完了 | README / CHANGELOG(日英)を更新。リリース(版番号)は未実施 |
 
 **残っている作業**
-- extension.js のさらなる分割(Webview 連携、各コマンド、ツリー表示など)。残りは vscode API と拡張内の共通処理(ファイル読み書き、出力、翻訳、設定)に深く依存しているため、次の準備が必要:
-  1. テストで `require('vscode')` を差し替える仕組み(Node のモジュール解決へのフック)を用意し、`src/` のモジュールが vscode を直接読み込めるようにする
-  2. 共通処理(`readTextFile` / `writeTextFile` / `pathExists`、`getOutput`、`t` / `_isJa`、`getConfig`)を `src/` の共有モジュールへ移す
-  3. 今のテストは extension.js 内の関数を差し替えて検証している(`getArduinoService` など)ため、差し替え口を引数や共有モジュール経由に改める
-  4. そのうえで機能単位(compile_commands、Inspector、Build Check、Command Center、Examples、Upload Data、Source Backup、Debug など)に移す
+- extension.js に残った中核部分(CLI の実行、gRPC との仲介、管理する CLI、共通のファイル処理)の分離。テストが extension.js 内の関数を差し替えて検証しているため、差し替え口を共有モジュール経由に改めてから行う
+- 移動の検証: 単体テスト(127 件)、未定義の識別子の静的チェック、起動テスト(全コマンドの登録)、Source Backup と Inspector は移動前後で出力を比較した
 - Debug の `GetDebugConfig` 化(実機での確認と合わせて)
 - 実機の VS Code での確認(ビルド・書き込み・モニター・WSL)
 - 優先度低: コアが提供するライブラリの検出(7 章)
