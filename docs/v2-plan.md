@@ -224,14 +224,14 @@ html/                   // Webview(必要に応じて分割)
 | P3 | 完了 | 機能ごとに `src/features/`(19 モジュール)、中核処理を `src/core/`(プロセス実行、ファイル、WSL、管理する CLI、sketch.yaml の読み取り、ビルドの下準備、保守コマンド)、画面を `src/ui/`(ツリー、ステータスバー)に分離。各モジュールは依存を `$` で受け取る作成関数。extension.js は 14,100 行 → 2,070 行で、起動処理、依存の受け渡し、テストが差し替える 22 関数だけが残る。使われていない関数 9 個を削除 |
 | P4 | 完了 | ボード一覧、インデックス更新、ディレクトリ取得、モニター設定、Command Center のコア・ライブラリ(一覧・インストール・アンインストール)。表示目的の素通しコマンド(List Boards など)は CLI のまま |
 | P5 | 完了 | Compile(--json / --show-properties も CLI と同じ出力に変換)、Upload(ポート解決も CLI と同じ手順)、Build Check、Inspector、プロパティ取得。sketch.yaml の変更時はプロファイルのインスタンスを破棄 |
-| P6 | 一部完了 | Monitor は gRPC + 疑似ターミナル(接続中の設定変更に対応)。**Debug は `GetDebugConfig` に置き換えず**、gRPC 経由のプロパティ取得で動かす(実機で確認できないまま約 540 行を書き換えるのは危険なため) |
-| P7 | 一部完了 | README / CHANGELOG(日英)を更新。リリース(版番号)は未実施 |
+| P6 | 完了 | Monitor は gRPC + 疑似ターミナル(接続中の設定変更に対応)。Debug は `GetDebugConfig` の結果をビルドプロパティに重ねる方式で、CLI と同じ解釈(プログラマー別設定、`debug.additional_config`、単数形 `script`)を反映 |
+| P7 | 完了(公開は未実施) | README / CHANGELOG(日英)を更新し、版を 2.0.0 に更新(コミット `v2.0.0`)。VSIX の作成と、展開したパッケージでの起動テスト・gRPC 通信を確認。Marketplace への公開は手動で行う |
 
 **残っている作業**
-- ~~Debug の `GetDebugConfig` 化~~ → 実装済み(2026-11-27)。`GetDebugConfig` の結果をビルドプロパティに重ねる方式。ch32rv で単数形 `debug.server.openocd.script` を取りこぼしていた既存の不具合も、比較の過程で見つけて修正
-- ~~コアが提供するライブラリの検出~~ → 拡張側で実装済み(2026-11-27)。gRPC の `PlatformSearch` から、インストール済みリリースの `libraryDependencies` を取得し、版を固定していないプラットフォームのプロファイルで同名ライブラリを書いている行に sketch.yaml 上で警告を出す(CLI がライブラリを自動で組み込むのはこの場合だけのため)。`arduino-sketch-tool` 側への反映は、同パッケージを更新するときに検討する
-- v2.0.0 のリリース作業(版番号、CHANGELOG の整理)
-- 移動の検証方法: 単体テスト(127 件)、未定義の識別子の静的チェック、起動テスト(全コマンドの登録)。Source Backup と Inspector は移動前後で出力を比較した
+- Marketplace への公開(README のリリース手順 3)
+- 任意: esbuild などによるバンドル(vsce が JS ファイル数の多さを警告している。現在 601 ファイル・1.45MB)
+- 任意: `arduino-sketch-tool` のカタログにコアが提供するライブラリの情報を持たせる(拡張側では実装済み)
+- 任意: extension.js に残るテスト用の差し替え口 22 関数の整理(テストの差し替え方法の見直しが前提)
 
 ### 5.1 テスト方針
 
