@@ -322,6 +322,7 @@ const commandCenterFeature = require('./src/features/command-center')({
   get vscode() { return vscode; },
 });
 const debugFeature = require('./src/features/debug')({
+  getArduinoService: (...args) => getArduinoService(...args),
   commandSetFqbn: (...args) => commandSetFqbn(...args),
   commandSetPort: (...args) => commandSetPort(...args),
   compileWithIntelliSense: (...args) => compileWithIntelliSense(...args),

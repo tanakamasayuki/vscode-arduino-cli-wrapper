@@ -7,6 +7,8 @@ const path = require('path');
  * functions: commandSetFqbn, commandSetPort, compileWithIntelliSense, ensureCliReady, formatDurationSeconds, getConfig, getFqbnFromSketchYaml, getOutput, getStoredPortInfo, isNoPortSelected, pathExists, pathExistsSafe, pickInoFromWorkspace, quoteArg, readSketchYamlInfo, readTextFile, rememberSelectedProfile, resolveProfileName, sanitizeProfileFolderName, shouldUseWindowsSerial, showError, t, writeTextFile
  * values: BUILD_DIR_NAME, CORTEX_DEBUG_ARRAY_FIELDS, STATE_FQBN, extContext, vscode
  */
+const debugConfig = require('../cli/debug-config');
+
 module.exports = function createDebug($) {
   async function ensureDebugBuildPath(sketchDir, profileName, fqbn) {
     if (!sketchDir) return '';
@@ -34,6 +36,30 @@ module.exports = function createDebug($) {
       output[key] = value;
     }
     return output;
+  }
+
+  /**
+   * Overlay GetDebugConfig (arduino-cli's own resolution, as in `debug --info`) onto
+   * the --show-properties values. Falls back to the properties unchanged when the
+   * daemon is unavailable or the sketch has not been built yet.
+   */
+  async function resolveDebugPropsViaGrpc(props, { profile, fqbn, sketchDir }) {
+    try {
+      const service = $.getArduinoService();
+      const client = await service.getClient();
+      const entry = await service.getInstance(profile ? { profile, sketchPath: sketchDir } : {});
+      const response = await client.unary('getDebugConfig', {
+        instance: entry.instance,
+        fqbn: fqbn || (entry.profile && entry.profile.fqbn) || props['build.fqbn'] || '',
+        sketchPath: sketchDir,
+        importDir: props['build.path'] || '',
+        programmer: (entry.profile && entry.profile.programmer) || ''
+      });
+      return debugConfig.applyDebugConfigToProps(props, response);
+    } catch (err) {
+      $.getOutput().appendLine($.t('debugConfigFallback', { msg: err && err.message ? err.message : String(err) }));
+      return props;
+    }
   }
 
   function extractIndexedValues(props, prefix) {
@@ -425,7 +451,8 @@ module.exports = function createDebug($) {
         return;
       }
 
-      const props = parseCliProperties(compileResult.stdout || '');
+      let props = parseCliProperties(compileResult.stdout || '');
+      props = await resolveDebugPropsViaGrpc(props, { profile: selectedProfile, fqbn: usedFqbn, sketchDir: targetDir });
       const resolvedBuildPathRaw = props['build.path'] || debugBuildPath || '';
       const resolvedBuildPath = resolvedBuildPathRaw ? path.normalize(resolvedBuildPathRaw) : '';
       const projectName = props['build.project_name'] || path.basename(targetDir);
@@ -443,6 +470,11 @@ module.exports = function createDebug($) {
       }
 
       const openOcdScripts = extractIndexedValues(props, 'debug.server.openocd.scripts');
+      if (openOcdScripts.length === 0) {
+        // arduino-cli still accepts the singular "script" when no "scripts.N" are given.
+        const legacyScript = String(props['debug.server.openocd.script'] || '').trim();
+        if (legacyScript) openOcdScripts.push(legacyScript);
+      }
       if (openOcdScripts.length === 0) {
         const fallbackScript = String(props['build.openocdscript'] || '').trim();
         if (fallbackScript) openOcdScripts.push(fallbackScript);
@@ -853,6 +885,7 @@ module.exports = function createDebug($) {
   return {
     ensureDebugBuildPath,
     parseCliProperties,
+    resolveDebugPropsViaGrpc,
     extractIndexedValues,
     resolveOpenOcdExecutable,
     resolveGdbExecutable,

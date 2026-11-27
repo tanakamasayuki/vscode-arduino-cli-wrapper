@@ -1,6 +1,10 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Debug now takes its configuration from arduino-cli's `GetDebugConfig` (the same as `arduino-cli debug --info`), so programmer-specific settings and `debug.additional_config` are applied exactly as the CLI does. It falls back to build properties when the sketch has not been built yet or the daemon is unavailable.
+- (JA) Debug の設定を arduino-cli の `GetDebugConfig`（`arduino-cli debug --info` と同じ）から取得するようにし、プログラマー別の設定や `debug.additional_config` を CLI と同じように反映するようにしました。スケッチが未ビルドの場合や daemon が使えない場合はビルドプロパティから作成します。
+- (EN) Fixed Debug ignoring the legacy single `debug.server.openocd.script` property (used by e.g. `ch32-riscv-ug:ch32rv`), which left OpenOCD without a target script.
+- (JA) 単数形の `debug.server.openocd.script`（`ch32-riscv-ug:ch32rv` などが使用）を Debug が読んでおらず、OpenOCD にターゲットのスクリプトが渡らなかった不具合を修正しました。
 - (EN) Internal restructuring: the extension code is split from a single 14,000-line `extension.js` into feature modules under `src/` (CLI/daemon, features, i18n, utilities). No behavior change is intended.
 - (JA) 内部構成を整理し、1 ファイル約 14,000 行だった `extension.js` を `src/` 以下の機能別モジュール（CLI／daemon、各機能、メッセージ、共通処理）に分割しました。動作の変更は意図していません。
 - (EN) When the Microsoft C/C++ extension is not active in the current environment (for example only installed on the Windows side of WSL), the extension no longer tries to set `C_Cpp.default.compileCommands` after every build (which failed with a warning); it notes this once instead. `.vscode/compile_commands.json` is still generated.
