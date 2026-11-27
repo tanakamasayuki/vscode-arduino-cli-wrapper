@@ -19,3 +19,26 @@ AGENTS.md
 .*/
 docs/**
 scripts/**
+# Runtime-unused parts of the gRPC dependency tree (proto-loader's code generator CLI, typings, prebuilt bundles)
+node_modules/yargs/**
+node_modules/yargs-parser/**
+node_modules/cliui/**
+node_modules/y18n/**
+node_modules/string-width/**
+node_modules/strip-ansi/**
+node_modules/wrap-ansi/**
+node_modules/ansi-regex/**
+node_modules/ansi-styles/**
+node_modules/emoji-regex/**
+node_modules/escalade/**
+node_modules/get-caller-file/**
+node_modules/is-fullwidth-code-point/**
+node_modules/require-directory/**
+node_modules/color-convert/**
+node_modules/color-name/**
+node_modules/@types/**
+node_modules/undici-types/**
+node_modules/protobufjs/dist/**
+node_modules/protobufjs/scripts/**
+node_modules/@grpc/proto-loader/build/bin/**
+node_modules/@grpc/grpc-js/src/**
