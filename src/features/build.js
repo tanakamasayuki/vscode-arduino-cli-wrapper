@@ -40,23 +40,6 @@ module.exports = function createBuild($) {
     return s;
   }
 
-  // Resolve include path to absolute when given a relative path.
-  function resolveIncludePath(baseDir, p) {
-    if (!p) return p;
-    const raw = String(p).trim().replace(/"/g, '');
-    // Normalize slashes early to simplify checks
-    let s = raw.replace(/\\/g, '/');
-    const isWinAbs = /^[A-Za-z]:\//.test(s);
-    const isPosixAbs = s.startsWith('/');
-    const isUnc = s.startsWith('//');
-    if (isWinAbs || isPosixAbs || isUnc) return normalizeIncludePath(s);
-    try {
-      return normalizeIncludePath(path.resolve(baseDir || '', raw));
-    } catch (_) {
-      return normalizeIncludePath(raw);
-    }
-  }
-
   /**
    * Manually refresh IntelliSense by invoking a compile that exports
    * compile_commands.json without uploading.
@@ -1226,7 +1209,6 @@ module.exports = function createBuild($) {
   return {
     containsWarningsFlag,
     normalizeIncludePath,
-    resolveIncludePath,
     commandConfigureIntelliSense,
     parseShowPropertiesOutput,
     hasBuildExtraFlagsArg,

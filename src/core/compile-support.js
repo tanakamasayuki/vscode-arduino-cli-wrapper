@@ -21,15 +21,6 @@ module.exports = function createCompileSupport($) {
     return target;
   }
 
-  function hasBuildPathFlag(args) {
-    for (let i = 0; i < args.length; i += 1) {
-      const value = args[i];
-      if (value === '--build-path') return true;
-      if (typeof value === 'string' && value.startsWith('--build-path=')) return true;
-    }
-    return false;
-  }
-
   function shouldInjectTimezoneMacros(cfg) {
     if (cfg && typeof cfg.injectTimezoneMacros === 'boolean') {
       return cfg.injectTimezoneMacros;
@@ -196,7 +187,6 @@ module.exports = function createCompileSupport($) {
 
   return {
     ensureLocalBuildPath,
-    hasBuildPathFlag,
     shouldInjectTimezoneMacros,
     resolveCompileProperties,
     ensureTimezoneDefines,

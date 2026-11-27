@@ -447,26 +447,6 @@ module.exports = function createMonitor($) {
     return '"' + s.replace(/"/g, '\\"') + '"';
   }
 
-  /**
-   * Replace or append `monitor.baudrate` in a sketch.yaml string.
-   */
-  function replaceMonitorBaud(text, baud) {
-    // If monitor block exists, replace baudrate; otherwise append monitor block
-    const monitorRegex = /(\n|^)\s*monitor\s*:\s*([\s\S]*?)(\n\S|$)/m;
-    if (monitorRegex.test(text)) {
-      return text.replace(monitorRegex, (full, start, body, tailStart) => {
-        let newBody;
-        if (/baudrate\s*:/m.test(body)) {
-          newBody = body.replace(/(baudrate\s*:\s*).*(?=\n|$)/m, `$1${encodeYamlString(baud)}`);
-        } else {
-          newBody = body.replace(/$/, `\n  baudrate: ${encodeYamlString(baud)}`);
-        }
-        return `${start}monitor:${newBody}${tailStart || ''}`;
-      });
-    }
-    return text + `\nmonitor:\n  baudrate: ${encodeYamlString(baud)}`;
-  }
-
   /** Get `port_config.baudrate` from sketch.yaml under a specific profile (string or empty). */
   async function getPortConfigBaudFromSketchYaml(sketchDir, profileName) {
     try {
@@ -496,32 +476,6 @@ module.exports = function createMonitor($) {
     return '';
   }
 
-  /** Parse `port_config.baudrate` from provided sketch.yaml text under a specific profile. */
-  function getPortConfigBaudFromSketchYamlText(text, profileName) {
-    try {
-      const lines = String(text || '').split(/\r?\n/);
-      let inProfiles = false;
-      let inTarget = false;
-      let inPortCfg = false;
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        if (!inProfiles) { if (/^\s*profiles\s*:\s*$/.test(line)) inProfiles = true; continue; }
-        const mKey = line.match(/^\s{2}([^\s:#][^:]*)\s*:\s*$/);
-        if (mKey) { inTarget = (mKey[1].trim() === profileName); inPortCfg = false; continue; }
-        if (!inTarget) { if (/^\S/.test(line)) break; else continue; }
-        if (/^\s{4}port_config\s*:\s*$/.test(line)) { inPortCfg = true; continue; }
-        if (inPortCfg) {
-          const mBaud = line.match(/^\s{6}baudrate\s*:\s*(.+)\s*$/);
-          if (mBaud) return mBaud[1].trim().replace(/^"|"$/g, '');
-          if (/^\s{4}[^\s:#][^:]*\s*:\s*$/.test(line) || /^\s{2}[^\s:#][^:]*\s*:\s*$/.test(line) || /^\S/.test(line)) {
-            inPortCfg = false; continue;
-          }
-        }
-      }
-    } catch { }
-    return '';
-  }
-
   return {
     pickBaudrate,
     commandSetBaud,
@@ -534,8 +488,6 @@ module.exports = function createMonitor($) {
     openGrpcMonitorTerminal,
     applySettingsToActiveMonitor,
     encodeYamlString,
-    replaceMonitorBaud,
-    getPortConfigBaudFromSketchYaml,
-    getPortConfigBaudFromSketchYamlText
+    getPortConfigBaudFromSketchYaml
   };
 };

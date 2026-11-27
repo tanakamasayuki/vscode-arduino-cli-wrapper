@@ -48,15 +48,6 @@ module.exports = function createFiles($) {
     return text.split(/\r?\n/);
   }
 
-  // Get the base path used to test existence when the path contains globs.
-  function getGlobBase(p) {
-    if (!p) return '';
-    const s = $.normalizeIncludePath(p);
-    const idx = s.search(/[\*\?\[]/);
-    const base = idx >= 0 ? s.slice(0, idx) : s;
-    return base || '';
-  }
-
   /**
    * Determine the relevant workspace folder based on the active editor
    * or a user pick when multiple workspace folders are present.
@@ -242,7 +233,6 @@ module.exports = function createFiles($) {
     isPathInsideBuildDir,
     filterUrisOutsideBuild,
     getDocumentLines,
-    getGlobBase,
     getRelevantWorkspaceFolder,
     pickInoFromWorkspace,
     pathExists,

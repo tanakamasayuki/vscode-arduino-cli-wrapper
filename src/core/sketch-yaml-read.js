@@ -10,13 +10,6 @@ const YAML = require('yaml');
  * values: vscode
  */
 module.exports = function createSketchYamlRead($) {
-  /**
-   * Create a minimal sketch.yaml header. Profiles are appended elsewhere.
-   */
-  function buildSketchYamlContent() {
-    const lines = [];
-    return lines;
-  }
 
   function sanitizeProfileFolderName(profileName) {
     if (!profileName) return 'default';
@@ -45,50 +38,6 @@ module.exports = function createSketchYamlRead($) {
     if (!pick) return '';
     yamlInfo.lastResolved = pick.value;
     return pick.value;
-  }
-
-  /**
-   * Run `arduino-cli compile --fqbn <fqbn> --dump-profile` and return its YAML.
-   * @returns {Promise<string>} YAML text or empty string on failure.
-   */
-  async function getDumpProfileYaml(fqbn, sketchDir) {
-    if (!fqbn) return '';
-    const channel = $.getOutput();
-    const cfg = $.getConfig();
-    const exe = cfg.exe || 'arduino-cli';
-    const baseArgs = Array.isArray(cfg.extra) ? cfg.extra : [];
-    const args = [...baseArgs, 'compile', '--fqbn', fqbn, '--dump-profile'];
-    if (sketchDir) args.push(sketchDir);
-    let stdout = '';
-    let stderr = '';
-    try {
-      await new Promise((resolve, reject) => {
-        const child = cp.spawn(exe, args, { shell: false, cwd: sketchDir || undefined });
-        const wasCancelled = $.trackChildCancellation(child);
-        child.stdout.on('data', d => { stdout += d.toString(); });
-        child.stderr.on('data', d => { stderr += d.toString(); });
-        child.on('error', e => {
-          if (wasCancelled()) {
-            reject($.createCancellationError());
-            return;
-          }
-          reject(e);
-        });
-        child.on('close', code => {
-          if (wasCancelled()) {
-            reject($.createCancellationError());
-            return;
-          }
-          code === 0 ? resolve() : reject(new Error(`dump-profile exit ${code}: ${stderr}`));
-        });
-      });
-      const cleaned = (stdout || '').trim();
-      // Output already contains a YAML 'profiles:' root; return as is.
-      return cleaned ? cleaned + '\n' : '';
-    } catch (e) {
-      channel.appendLine(`[warn] Failed to get dump profile: ${e.message}`);
-      return '';
-    }
   }
 
   /** Read the selected profile FQBN independently of dependency validation. */
@@ -175,10 +124,8 @@ module.exports = function createSketchYamlRead($) {
   }
 
   return {
-    buildSketchYamlContent,
     sanitizeProfileFolderName,
     resolveProfileName,
-    getDumpProfileYaml,
     getFqbnFromSketchYaml,
     getPortFromSketchYaml,
     resolveProfilePortLabel,

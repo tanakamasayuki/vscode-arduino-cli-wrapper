@@ -1351,42 +1351,6 @@ function buildBoardDetail(board) {
   return parts.length ? parts.join(' | ') : undefined;
 }
 
-/**
- * Allow the user to choose a connected board (and optionally port),
- * or enter a manual FQBN when detection is not possible.
- */
-async function pickBoardOrFqbn(requirePort) {
-  const boards = await listConnectedBoards();
-  const boardItems = Array.isArray(boards) ? boards : [];
-  const items = boardItems.map(b => ({
-    label: b.boardName || '(Unknown Board)',
-    description: `${(b.displayPort || b.port || '(unknown)')}${b.fqbn ? '  •  ' + b.fqbn : ''}`,
-    detail: buildBoardDetail(b),
-    fqbn: b.fqbn,
-    port: b.port,
-    picked: false,
-  }));
-  items.push({ label: t('setFqbnManual'), description: 'If your board is not auto-detected', manual: true });
-  const pick = await vscode.window.showQuickPick(items, { placeHolder: t('pickBoardOrFqbn') });
-  if (!pick) return undefined;
-  if (pick.manual) {
-    const fqbn = await vscode.window.showInputBox({ prompt: t('enterFqbn') });
-    if (!fqbn) return undefined;
-    if (requirePort) {
-      const port = await vscode.window.showInputBox({ prompt: t('enterPort') });
-      if (!port) return undefined;
-      return { fqbn, port };
-    }
-    return { fqbn };
-  }
-  if (requirePort && !pick.port) {
-    const port = await vscode.window.showInputBox({ prompt: t('enterPort') });
-    if (!port) return undefined;
-    return { fqbn: pick.fqbn, port };
-  }
-  return { fqbn: pick.fqbn, port: pick.port };
-}
-
 async function runArduinoCliUpdate(options = {}) {
   const auto = !!options.auto;
   const skipEnsure = !!options.skipEnsure;

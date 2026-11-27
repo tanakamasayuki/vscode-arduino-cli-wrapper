@@ -100,20 +100,6 @@ module.exports = function createLocalPort($) {
     await $.writeTextFile(configUri, body);
   }
 
-  async function addLocalPortRule(configUri, rule) {
-    const cfg = await readLocalPortConfigFromUri(configUri);
-    const ports = Array.isArray(cfg.ports) ? cfg.ports : [];
-    const cleaned = {};
-    if (rule && typeof rule === 'object') {
-      if (rule.sketch) cleaned.sketch = rule.sketch;
-      if (rule.profile) cleaned.profile = rule.profile;
-      if (rule.port) cleaned.port = rule.port;
-      if (rule.baud) cleaned.baud = rule.baud;
-    }
-    if (cleaned.port && (cleaned.sketch || cleaned.profile)) ports.unshift(cleaned);
-    await writeLocalPortConfig(configUri, { ports, defaultBaud: cfg.defaultBaud });
-  }
-
   async function commandLocalPortHelper() {
     let { sketchDir: selectedSketch, profile: selectedProfile } = $.getSelectedProfileState();
     const workspace = selectedSketch
@@ -386,7 +372,6 @@ module.exports = function createLocalPort($) {
     ensureLocalPortConfigFile,
     readLocalPortConfigFromUri,
     writeLocalPortConfig,
-    addLocalPortRule,
     commandLocalPortHelper
   };
 };
