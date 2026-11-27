@@ -535,6 +535,16 @@ const embedAssetsFeature = require('./src/features/embed-assets')({
   set embedAssetToolPromise(value) { embedAssetToolPromise = value; },
   get vscode() { return vscode; },
 });
+const warningsFeature = require('./src/features/warnings')({
+  getConfig: (...args) => getConfig(...args),
+  t: (...args) => t(...args),
+  updateStatusBar: (...args) => updateStatusBar(...args),
+  get vscode() { return vscode; },
+});
+function getWarningsLevelLabel(...args) { return warningsFeature.getWarningsLevelLabel(...args); }
+function getVerboseLabel(...args) { return warningsFeature.getVerboseLabel(...args); }
+function formatWarningsBadge(...args) { return warningsFeature.formatWarningsBadge(...args); }
+function commandConfigureWarnings(...args) { return warningsFeature.commandConfigureWarnings(...args); }
 function getEmbedAssetTool(...args) { return embedAssetsFeature.getEmbedAssetTool(...args); }
 function commandEmbedAssets(...args) { return embedAssetsFeature.commandEmbedAssets(...args); }
 function embedAssetsForSketch(...args) { return embedAssetsFeature.embedAssetsForSketch(...args); }
@@ -3190,37 +3200,6 @@ async function hasInoInWorkspace() {
   }
 }
 
-function getWarningsShortCode(level) {
-  switch ((level || '').toLowerCase()) {
-    case 'workspace':
-      return 'all';
-    case 'none': return 'none';
-    case 'default': return 'default';
-    case 'more': return 'more';
-    case 'all': return 'all';
-    default: return 'none';
-  }
-}
-
-function getWarningsLevelLabel(level) {
-  const key = (level || '').toLowerCase();
-  if (key === 'workspace') return t('warningsLevelWorkspace');
-  if (key === 'none') return t('warningsLevelNone');
-  if (key === 'more') return t('warningsLevelMore');
-  if (key === 'all') return t('warningsLevelAll');
-  return t('warningsLevelDefault');
-}
-
-function getVerboseLabel(verbose) {
-  return verbose ? t('warningsVerboseOn') : t('warningsVerboseOff');
-}
-
-function formatWarningsBadge(level, verbose) {
-  const key = (level || '').toLowerCase();
-  const base = key === 'workspace' ? 'all*' : getWarningsShortCode(level);
-  return verbose ? `${base}+V` : base;
-}
-
 function getSelectedProfileState() {
   const sketchDir = extContext?.workspaceState.get(STATE_SELECTED_SKETCH, '') || '';
   const profile = extContext?.workspaceState.get(STATE_SELECTED_PROFILE, '') || '';
@@ -3466,69 +3445,6 @@ async function resolveMonitorFqbn() {
     if (fqbn) return fqbn;
   }
   return extContext?.workspaceState.get(STATE_FQBN, '') || '';
-}
-
-async function commandConfigureWarnings() {
-  const cfg = getConfig();
-  const currentWarnings = typeof cfg.warnings === 'string' ? cfg.warnings : 'none';
-  const currentVerbose = !!cfg.verbose;
-  const levels = ['workspace', 'none', 'default', 'more', 'all'];
-  /** @type {vscode.QuickPickItem[]} */
-  const items = [];
-  for (const level of levels) {
-    for (const verbose of [false, true]) {
-      const levelLabel = getWarningsLevelLabel(level);
-      const verboseLabel = getVerboseLabel(verbose);
-      const label = verbose
-        ? t('warningsQuickPickWithVerbose', { level: levelLabel })
-        : t('warningsQuickPickWithoutVerbose', { level: levelLabel });
-      items.push({
-        label,
-        description: formatWarningsBadge(level, verbose),
-        detail: t('warningsStatusTooltip', { level: levelLabel, verbose: verboseLabel }),
-        picked: level === currentWarnings && verbose === currentVerbose,
-        value: { warnings: level, verbose }
-      });
-    }
-  }
-
-  const quickPickItems = items.map(item => ({
-    label: item.label,
-    description: item.description,
-    detail: item.detail,
-    picked: item.picked,
-    value: item.value
-  }));
-
-  const selection = await vscode.window.showQuickPick(quickPickItems, {
-    placeHolder: t('warningsQuickPickPlaceHolder'),
-    title: t('warningsQuickPickTitle')
-  });
-  if (!selection || !selection.value) return;
-
-  const { warnings, verbose } = selection.value;
-  const config = vscode.workspace.getConfiguration();
-  const hasWorkspace = !!(vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0);
-  try {
-    if (hasWorkspace) {
-      await config.update('arduino-cli-wrapper.compileWarnings', warnings, vscode.ConfigurationTarget.Workspace);
-      await config.update('arduino-cli-wrapper.verbose', verbose, vscode.ConfigurationTarget.Workspace);
-      await config.update('arduino-cli-wrapper.compileWarnings', undefined, vscode.ConfigurationTarget.Global);
-      await config.update('arduino-cli-wrapper.verbose', undefined, vscode.ConfigurationTarget.Global);
-    } else {
-      await config.update('arduino-cli-wrapper.compileWarnings', warnings, vscode.ConfigurationTarget.Global);
-      await config.update('arduino-cli-wrapper.verbose', verbose, vscode.ConfigurationTarget.Global);
-      await config.update('arduino-cli-wrapper.compileWarnings', undefined, vscode.ConfigurationTarget.Workspace);
-      await config.update('arduino-cli-wrapper.verbose', undefined, vscode.ConfigurationTarget.Workspace);
-    }
-    vscode.window.setStatusBarMessage(
-      t('warningsUpdateApplied', { level: getWarningsLevelLabel(warnings), verbose: getVerboseLabel(verbose) }),
-      2000
-    );
-  } catch (err) {
-    vscode.window.showErrorMessage(t('warningsUpdateFailed', { msg: err && err.message ? err.message : String(err) }));
-  }
-  updateStatusBar();
 }
 
 /**
