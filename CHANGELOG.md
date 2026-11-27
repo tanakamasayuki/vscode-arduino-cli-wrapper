@@ -1,6 +1,10 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+
+## 2.0.0
+- (EN) **Version 2.0 overview:** the extension now downloads and manages arduino-cli itself, talks to it as a gRPC daemon (compile, upload, monitor, board/library management, debug configuration), and its code is split into modules under `src/`. The Wokwi integration was removed. Set `arduino-cli-wrapper.path` to keep using your own arduino-cli, and turn off `arduino-cli-wrapper.useDaemon` to run every command through the CLI as before.
+- (JA) **2.0 の概要:** arduino-cli を拡張機能が自動でダウンロード・管理し、gRPC の daemon として通信するようになりました（ビルド、書き込み、モニター、ボード／ライブラリ管理、デバッグ設定）。コードは `src/` 以下のモジュールに分割しました。Wokwi 連携は削除しました。自分の arduino-cli を使い続ける場合は `arduino-cli-wrapper.path` を設定し、従来どおりコマンドごとに CLI を実行したい場合は `arduino-cli-wrapper.useDaemon` を OFF にしてください。
 - (EN) sketch.yaml now shows a warning on library entries that pin a library already provided by the profile's platform (for example `Arduino_RouterBridge` with `arduino:zephyr`) when that platform is not pinned. arduino-cli adds such libraries automatically for unpinned platforms, and listing them freezes the version so it stops following platform updates. Requires arduino-cli 1.6.0 or later and the daemon.
 - (JA) sketch.yaml で、プラットフォームの版を固定していないプロファイルが、そのプラットフォームに含まれるライブラリ（例: `arduino:zephyr` の `Arduino_RouterBridge`）を書いている行に警告を表示するようにしました。版を固定していないプラットフォームでは arduino-cli がこれらを自動で組み込むため、書くと版が固定されてコアの更新に追従しなくなります。arduino-cli 1.6.0 以降と daemon が必要です。
 - (EN) Debug now takes its configuration from arduino-cli's `GetDebugConfig` (the same as `arduino-cli debug --info`), so programmer-specific settings and `debug.additional_config` are applied exactly as the CLI does. It falls back to build properties when the sketch has not been built yet or the daemon is unavailable.
