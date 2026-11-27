@@ -221,18 +221,17 @@ html/                   // Webview(必要に応じて分割)
 | --- | --- | --- |
 | P1 | 完了 | 管理する CLI(Linux / Windows / macOS、WSL の Windows 側 exe を含む)、1 日 1 回の更新、同じ版の proto.zip の取得 |
 | P2 | 完了 | `src/cli/`(proto / daemon / client / service)。daemon は初回利用時に起動し、異常終了時は再起動(1 分に 3 回で停止)。設定 `useDaemon` で無効化できる |
-| P3 | ほぼ完了 | 機能ごとに `src/features/` へ分離(Source Backup、Upload Data、Inspector、Build Check、Examples、Local Port Rules、secrets、build_opt、Command Center、Debug、sketch.yaml ヘルパー / Version Check、ビルド / IntelliSense、モニター、Include Order Lint、ビルド・書き込みコマンド、Embed Assets、警告設定、ボード / ポート選択)。各モジュールは依存を `$` で受け取る作成関数の形で、extension.js 側は依存の受け渡しと中継関数を持つ。extension.js は 14,100 行 → 3,800 行(起動処理、ステータスバー、ツリー、CLI の実行、gRPC との仲介、管理する CLI、WSL 補助、共通のファイル処理が残る)。テストが差し替えている 22 関数は extension.js に残した |
+| P3 | 完了 | 機能ごとに `src/features/`(19 モジュール)、中核処理を `src/core/`(プロセス実行、ファイル、WSL、管理する CLI、sketch.yaml の読み取り、ビルドの下準備、保守コマンド)、画面を `src/ui/`(ツリー、ステータスバー)に分離。各モジュールは依存を `$` で受け取る作成関数。extension.js は 14,100 行 → 2,070 行で、起動処理、依存の受け渡し、テストが差し替える 22 関数だけが残る。使われていない関数 9 個を削除 |
 | P4 | 完了 | ボード一覧、インデックス更新、ディレクトリ取得、モニター設定、Command Center のコア・ライブラリ(一覧・インストール・アンインストール)。表示目的の素通しコマンド(List Boards など)は CLI のまま |
 | P5 | 完了 | Compile(--json / --show-properties も CLI と同じ出力に変換)、Upload(ポート解決も CLI と同じ手順)、Build Check、Inspector、プロパティ取得。sketch.yaml の変更時はプロファイルのインスタンスを破棄 |
 | P6 | 一部完了 | Monitor は gRPC + 疑似ターミナル(接続中の設定変更に対応)。**Debug は `GetDebugConfig` に置き換えず**、gRPC 経由のプロパティ取得で動かす(実機で確認できないまま約 540 行を書き換えるのは危険なため) |
 | P7 | 一部完了 | README / CHANGELOG(日英)を更新。リリース(版番号)は未実施 |
 
 **残っている作業**
-- extension.js に残った中核部分(CLI の実行、gRPC との仲介、管理する CLI、共通のファイル処理)の分離。テストが extension.js 内の関数を差し替えて検証しているため、差し替え口を共有モジュール経由に改めてから行う
-- 移動の検証: 単体テスト(127 件)、未定義の識別子の静的チェック、起動テスト(全コマンドの登録)、Source Backup と Inspector は移動前後で出力を比較した
-- Debug の `GetDebugConfig` 化(実機での確認と合わせて)
-- 実機の VS Code での確認(ビルド・書き込み・モニター・WSL)
-- 優先度低: コアが提供するライブラリの検出(7 章)
+- Debug の `GetDebugConfig` 化: 今の方式(gRPC 経由のビルドプロパティから設定を生成)で動作しているため、実機で比較できるときに検討する
+- コアが提供するライブラリの検出(7 章): データは package index の `libraryDependencies` にあり、実例は `arduino:zephyr`(UNO Q)と mbed の nicla / portenta 4.6.0。sketch.yaml の編集とバージョンチェックは `arduino-sketch-tool` に共通化しているため、カタログがこの情報を保持するよう同パッケージ側で対応するのが適切
+- v2.0.0 のリリース作業(版番号、CHANGELOG の整理)
+- 移動の検証方法: 単体テスト(127 件)、未定義の識別子の静的チェック、起動テスト(全コマンドの登録)。Source Backup と Inspector は移動前後で出力を比較した
 
 ### 5.1 テスト方針
 
@@ -279,7 +278,7 @@ html/                   // Webview(必要に応じて分割)
 
 | 候補 | 内容 | 前提 |
 | --- | --- | --- |
-| コアが提供するライブラリの検出 | CLI 1.6.0 の PR #3295 で `PlatformRelease.library_dependencies` が gRPC から読めるようになった。sketch.yaml Helper でコアが提供するライブラリを `libraries:` に追加しようとしたときに警告し、Version Check ではバージョン固定から外すよう提案する。固定するとコアを更新してもライブラリが追従しなくなるため | gRPC 化(P4 以降)、CLI 1.6.0 以上 |
+| コアが提供するライブラリの検出 | (2026-11-27 調査: package index の `libraryDependencies` で取得でき、`arduino-sketch-tool` 側での対応が適切。5.0 参照)CLI 1.6.0 の PR #3295 で `PlatformRelease.library_dependencies` が gRPC から読めるようになった。sketch.yaml Helper でコアが提供するライブラリを `libraries:` に追加しようとしたときに警告し、Version Check ではバージョン固定から外すよう提案する。固定するとコアを更新してもライブラリが追従しなくなるため | gRPC 化(P4 以降)、CLI 1.6.0 以上 |
 
 ## English Summary
 
