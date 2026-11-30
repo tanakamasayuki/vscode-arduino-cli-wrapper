@@ -58,7 +58,7 @@ The extension starts arduino-cli in the background as `arduino-cli daemon` and t
 - **Covered:** compile, upload, serial monitor, board listing, index updates, Command Center core/library management, build property lookups and monitor settings.
 - **Benefits:** indexes and profiles are not reloaded for every command, so repeated operations are lighter, and the library list is much smaller and faster to fetch. The serial monitor runs directly in a VS Code terminal and baudrate or monitor settings can be changed while connected.
 - **Compatibility:** output and errors are shaped like the CLI's. When the daemon cannot start or an argument is not supported, the extension automatically runs the CLI as before.
-- **WSL:** uploads and monitors on Windows COM ports from WSL still run the Windows `arduino-cli.exe` (a Windows daemon is not reachable from WSL).
+- **WSL:** for Windows COM ports, port listing, monitor settings and the serial monitor use a resident Windows-side daemon, reached through a PowerShell relay (WSL cannot connect to it directly). It starts in the background when the workspace opens. Uploads still run the Windows `arduino-cli.exe`, which is also used whenever the Windows daemon is unavailable.
 - **Configuration changes:** editing additional URLs in the Command Center restarts the daemon so the new settings apply; editing `sketch.yaml` reloads profile information.
 - **Troubleshooting:** turn off `arduino-cli-wrapper.useDaemon` to run every operation through the CLI again.
 

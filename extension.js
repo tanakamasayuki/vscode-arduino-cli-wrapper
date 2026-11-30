@@ -5,6 +5,7 @@ const sketchTool = require('./sketch-tool-adapter');
 const sketchDocuments = require('./sketch-document')(vscode);
 const cliInstaller = require('./src/cli/installer');
 const { ArduinoService } = require('./src/cli/service');
+const { createWindowsRelay } = require('./src/cli/wsl-relay');
 const arduinoProto = require('./src/cli/proto');
 const grpcConvert = require('./src/cli/convert');
 const grpcProgress = require('./src/cli/progress');
@@ -436,6 +437,8 @@ const buildFeature = require('./src/features/build')({
   get vscode() { return vscode; },
 });
 const monitorFeature = require('./src/features/monitor')({
+  withWindowsInstance: (...args) => withWindowsInstance(...args),
+  getWindowsArduinoService: (...args) => getWindowsArduinoService(...args),
   commandSetPort: (...args) => commandSetPort(...args),
   convertArgsForWindowsCli: (...args) => convertArgsForWindowsCli(...args),
   ensureCliReady: (...args) => ensureCliReady(...args),
@@ -548,6 +551,8 @@ const warningsFeature = require('./src/features/warnings')({
   get vscode() { return vscode; },
 });
 const boardsFeature = require('./src/features/boards')({
+  withWindowsInstance: (...args) => withWindowsInstance(...args),
+  getWindowsArduinoService: (...args) => getWindowsArduinoService(...args),
   buildBoardDetail: (...args) => buildBoardDetail(...args),
   clearSelectedProfile: (...args) => clearSelectedProfile(...args),
   ensureCliReady: (...args) => ensureCliReady(...args),
@@ -1188,6 +1193,56 @@ function getArduinoService() {
   return arduinoService;
 }
 
+let windowsArduinoService = null;
+let windowsServiceExe = '';
+let windowsServiceRetryAt = 0;
+const WINDOWS_SERVICE_RETRY_MS = 5 * 60 * 1000;
+
+/**
+ * gRPC access to a Windows-side arduino-cli daemon from WSL (used for Windows COM
+ * ports). The daemon is reached through a PowerShell relay (see src/cli/wsl-relay.js).
+ * Rejects when not on WSL, when the daemon is disabled, or after a recent failure
+ * so callers fall back to running arduino-cli.exe directly.
+ */
+async function getWindowsArduinoService() {
+  if (!_isWslEnv) throw new Error('Windows daemon is only used from WSL');
+  if (vscode.workspace.getConfiguration().get('arduino-cli-wrapper.useDaemon', true) === false) {
+    if (windowsArduinoService) windowsArduinoService.stop().catch(() => { });
+    throw new Error(t('daemonDisabled'));
+  }
+  if (Date.now() < windowsServiceRetryAt) throw new Error(t('windowsDaemonUnavailable'));
+  windowsServiceExe = await resolveWindowsCliExecutable(getOutput());
+  if (!windowsArduinoService) {
+    windowsArduinoService = new ArduinoService({
+      resolveExe: () => windowsServiceExe,
+      resolveProtoRoot: () => arduinoProto.resolveProtoRoot([getManagedProtoRoot()]),
+      createTunnel: (address) => createWindowsRelay(address, { onLog: (text) => getOutput().appendLine(`[windows-relay] ${String(text).trim()}`) })
+    });
+    windowsArduinoService.on('exit', (info) => {
+      if (!info || info.expected) return;
+      getOutput().appendLine(t('daemonExited', { code: info.code == null ? (info.signal || '?') : info.code }) + ' (Windows)');
+    });
+  }
+  return windowsArduinoService;
+}
+
+/** Like withDefaultInstance, but on the Windows-side daemon (WSL only). */
+async function withWindowsInstance(fn) {
+  const service = await getWindowsArduinoService();
+  let client;
+  let instance;
+  try {
+    client = await service.getClient();
+    ({ instance } = await service.getInstance());
+  } catch (err) {
+    // Do not retry the slow start-up on every call; the CLI path is used meanwhile.
+    windowsServiceRetryAt = Date.now() + WINDOWS_SERVICE_RETRY_MS;
+    service.stop().catch(() => { });
+    throw err;
+  }
+  return fn(client, instance);
+}
+
 /**
  * Run `fn(client, instance)` against the default (non-profile) instance.
  * Ensures the CLI is ready first; rejects when the daemon cannot be used.
@@ -1572,7 +1627,12 @@ function activate(context) {
     .then(async (hasIno) => {
       if (!hasIno) return;
       await ensureManagedCli();
-      if (_isWslEnv) await ensureManagedWindowsCli();
+      if (_isWslEnv) {
+        await ensureManagedWindowsCli();
+        // Start the Windows-side daemon in the background so the first Windows
+        // port list/monitor does not wait for its index initialization.
+        withWindowsInstance(() => { }).catch(() => { });
+      }
     })
     .catch(() => { });
   try {
@@ -1777,9 +1837,9 @@ arduinoTreeView = vscode.window.createTreeView('arduinoCliView', { treeDataProvi
  * VS Code shutdown hook. Dispose resources created by the extension.
  */
 function deactivate() {
-  const pending = arduinoService ? arduinoService.dispose().catch(() => { }) : undefined;
+  const pending = [arduinoService, windowsArduinoService].filter(Boolean).map(service => service.dispose().catch(() => { }));
   if (output) output.dispose();
-  return pending;
+  return pending.length ? Promise.all(pending) : undefined;
 }
 
 module.exports = { activate, deactivate };

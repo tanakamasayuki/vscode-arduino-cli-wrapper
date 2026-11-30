@@ -1,6 +1,10 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) In WSL, port listing, monitor settings and the serial monitor for Windows COM ports now use a resident Windows-side arduino-cli daemon, reached through a PowerShell relay because WSL cannot connect to the Windows daemon directly. Listing Windows ports took about 12 seconds per call with `arduino-cli.exe`; after the daemon has started (in the background when the workspace opens) it takes milliseconds. When the Windows daemon cannot be used, `arduino-cli.exe` is run as before (retried after 5 minutes). Uploads still run `arduino-cli.exe`.
+- (JA) WSL で Windows の COM ポートを扱うとき、ポート一覧・モニター設定・シリアルモニターを Windows 側に常駐させた arduino-cli daemon で行うようにしました。WSL から Windows の daemon には直接接続できないため、PowerShell で中継します。これまで `arduino-cli.exe` によるポート一覧は毎回約 12 秒かかっていましたが、daemon の起動後（ワークスペースを開いたときにバックグラウンドで起動）は数ミリ秒で取得できます。Windows 側の daemon が使えない場合は従来どおり `arduino-cli.exe` を実行し、5 分後に再試行します。書き込みは引き続き `arduino-cli.exe` を使います。
+- (EN) Board listing skips the 1-second discovery wait after the first call, because the daemon keeps discovery running.
+- (JA) daemon はポートの検出を続けているため、ボード一覧の 1 秒の検出待ちを 2 回目以降は省くようにしました。
 
 ## 2.0.0
 - (EN) **Version 2.0 overview:** the extension now downloads and manages arduino-cli itself, talks to it as a gRPC daemon (compile, upload, monitor, board/library management, debug configuration), and its code is split into modules under `src/`. The Wokwi integration was removed. Set `arduino-cli-wrapper.path` to keep using your own arduino-cli, and turn off `arduino-cli-wrapper.useDaemon` to run every command through the CLI as before.

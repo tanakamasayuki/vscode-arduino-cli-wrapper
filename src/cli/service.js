@@ -35,14 +35,18 @@ class ArduinoService extends EventEmitter {
    * @param {() => string} [options.resolveProtoRoot] proto root directory
    * @param {(opts: object) => ArduinoDaemon} [options.createDaemon]
    * @param {(address: string, proto: object) => ArduinoClient} [options.createClient]
+   * @param {(address: string) => Promise<{address: string, close: () => void}>} [options.createTunnel]
+   *   optional relay between the daemon address and the client (Windows daemon from WSL)
    */
-  constructor({ resolveExe, resolveGlobalArgs = () => [], resolveProtoRoot = () => protoModule.BUNDLED_PROTO_ROOT, createDaemon, createClient } = {}) {
+  constructor({ resolveExe, resolveGlobalArgs = () => [], resolveProtoRoot = () => protoModule.BUNDLED_PROTO_ROOT, createDaemon, createClient, createTunnel } = {}) {
     super();
     this.resolveExe = resolveExe;
     this.resolveGlobalArgs = resolveGlobalArgs;
     this.resolveProtoRoot = resolveProtoRoot;
     this.createDaemon = createDaemon || ((opts) => new ArduinoDaemon(opts));
     this.createClient = createClient || ((address, proto) => new ArduinoClient(address, proto));
+    this.createTunnel = createTunnel || null;
+    this.tunnel = null;
     this.daemon = null;
     this.client = null;
     this.signature = '';
@@ -80,23 +84,37 @@ class ArduinoService extends EventEmitter {
       this.resetConnection();
       this.emit('exit', info);
     });
-    const address = await daemon.start();
+    let address = await daemon.start();
+    let tunnel = null;
+    if (this.createTunnel) {
+      try {
+        tunnel = await this.createTunnel(address);
+      } catch (err) {
+        await daemon.stop();
+        throw err;
+      }
+      address = tunnel.address;
+    }
     const proto = protoModule.loadArduinoProto(this.resolveProtoRoot());
     const client = this.createClient(address, proto);
     try {
       await client.waitForReady();
     } catch (err) {
       client.close();
+      if (tunnel) tunnel.close();
       await daemon.stop();
       throw err;
     }
+    this.tunnel = tunnel;
     this.client = client;
     return client;
   }
 
   resetConnection() {
     if (this.client) this.client.close();
+    if (this.tunnel) this.tunnel.close();
     this.client = null;
+    this.tunnel = null;
     this.daemon = null;
     this.instances.clear();
   }

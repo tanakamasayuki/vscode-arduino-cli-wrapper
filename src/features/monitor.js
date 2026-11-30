@@ -5,7 +5,7 @@ const { buildMonitorConfigArg, formatMonitorConfigSummary, isValidMonitorConfigT
 
 /**
  * Dependencies from extension.js are injected as `$`:
- * functions: commandSetPort, convertArgsForWindowsCli, ensureCliReady, getArduinoService, getConfig, getOutput, getSelectedProfileState, getStoredPortInfo, isNoPortSelected, needsPwshCallOperator, portContainsIpAddress, quoteArg, readTextFile, rememberSelectedProfile, resolveMonitorFqbn, resolveWindowsCliExecutable, runCliForJson, runWithNotificationProgress, shouldUseWindowsSerial, t, updateStatusBar, withDefaultInstance
+ * functions: commandSetPort, convertArgsForWindowsCli, ensureCliReady, getArduinoService, getConfig, getOutput, getSelectedProfileState, getStoredPortInfo, isNoPortSelected, needsPwshCallOperator, portContainsIpAddress, quoteArg, readTextFile, rememberSelectedProfile, resolveMonitorFqbn, resolveWindowsCliExecutable, runCliForJson, runWithNotificationProgress, shouldUseWindowsSerial, t, updateStatusBar, withDefaultInstance, withWindowsInstance
  * values: ANSI, OUTPUT_NAME, PROGRESS_BUSY, STATE_BAUD, STATE_MONITOR_CONFIG, _isJa, extContext, grpcConvert, grpcMonitor, grpcUpload, monitorTerminal, vscode
  */
 module.exports = function createMonitor($) {
@@ -143,11 +143,13 @@ module.exports = function createMonitor($) {
     const entry = {};
     // The daemon needs an explicit protocol; serial ports on this host use gRPC,
     // other cases (Windows COM ports from WSL, discovered protocols) run the CLI.
-    const grpcProtocol = (!useWindowsCli && !$.portContainsIpAddress(port) && !port.includes('://')) ? 'serial' : '';
+    // Windows COM ports from WSL use the Windows-side daemon through the relay.
+    const grpcProtocol = (!$.portContainsIpAddress(port) && !port.includes('://')) ? 'serial' : '';
+    const withInstance = useWindowsCli ? $.withWindowsInstance : $.withDefaultInstance;
     entry.promise = (async () => {
       if (grpcProtocol) {
         try {
-          const response = await $.withDefaultInstance((client, instance) => client.unary('enumerateMonitorPortSettings', { instance, portProtocol: grpcProtocol, fqbn }));
+          const response = await withInstance((client, instance) => client.unary('enumerateMonitorPortSettings', { instance, portProtocol: grpcProtocol, fqbn }));
           const settings = $.grpcConvert.monitorSettingsFromGrpc(response);
           if (settings.length) {
             entry.value = settings;
@@ -350,7 +352,7 @@ module.exports = function createMonitor($) {
     let args = [...baseArgs, 'monitor', '-p', port, '--config', configArg];
 
     const useWindowsCli = $.shouldUseWindowsSerial(portInfo);
-    if (!useWindowsCli && await openGrpcMonitorTerminal({ port, baud, overrides: getStoredMonitorConfig() })) return;
+    if (await openGrpcMonitorTerminal({ port, baud, overrides: getStoredMonitorConfig(), windows: useWindowsCli })) return;
     let exe = cfg.exe || 'arduino-cli';
     if (useWindowsCli) {
       exe = await $.resolveWindowsCliExecutable($.getOutput());
@@ -372,15 +374,20 @@ module.exports = function createMonitor($) {
    * Returns false (so the CLI monitor is used) when the daemon or the port
    * protocol cannot be determined; port errors are shown in the terminal itself.
    */
-  async function openGrpcMonitorTerminal({ port, baud, overrides }) {
+  async function openGrpcMonitorTerminal({ port, baud, overrides, windows = false }) {
     let client;
     let entry;
     let fqbn = '';
     let monitorPort;
     try {
-      const service = $.getArduinoService();
-      client = await service.getClient();
-      entry = await service.getInstance();
+      if (windows) {
+        // Windows COM port from WSL: Windows-side daemon through the relay.
+        await $.withWindowsInstance((c, instance) => { client = c; entry = { instance }; });
+      } else {
+        const service = $.getArduinoService();
+        client = await service.getClient();
+        entry = await service.getInstance();
+      }
       try { fqbn = await $.resolveMonitorFqbn(); } catch (_) { fqbn = ''; }
       let detected = null;
       try {

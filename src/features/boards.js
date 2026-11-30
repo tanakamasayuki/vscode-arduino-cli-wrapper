@@ -4,7 +4,7 @@ const path = require('path');
 
 /**
  * Dependencies from extension.js are injected as `$`:
- * functions: buildBoardDetail, clearSelectedProfile, ensureCliReady, formatStoredPortValue, getConfig, getFqbnFromSketchYaml, getOutput, getStoredPortInfo, pickInoFromWorkspace, quoteArg, readSketchYamlInfo, rememberSelectedProfile, resolveProfileName, resolveWindowsCliExecutable, runCli, runCliForJson, runWithNotificationProgress, showError, t, updateStatusBar, withDefaultInstance
+ * functions: buildBoardDetail, clearSelectedProfile, ensureCliReady, formatStoredPortValue, getConfig, getFqbnFromSketchYaml, getOutput, getStoredPortInfo, pickInoFromWorkspace, quoteArg, readSketchYamlInfo, rememberSelectedProfile, resolveProfileName, resolveWindowsCliExecutable, runCli, runCliForJson, runWithNotificationProgress, showError, t, updateStatusBar, withDefaultInstance, withWindowsInstance
  * values: PICK_NO_PORT, PORT_NONE_SENTINEL, PROGRESS_BUSY, PROGRESS_CANCELLED, STATE_FQBN, STATE_PORT, _isJa, _isWslEnv, extContext, grpcConvert, sketchDocuments, sketchTool, vscode
  */
 module.exports = function createBoards($) {
@@ -12,13 +12,23 @@ module.exports = function createBoards($) {
    * List connected boards using `arduino-cli board list --format json`.
    * Supports multiple JSON formats emitted by different CLI versions.
    */
+  /** Clients whose daemon already runs board discovery (it keeps running once started). */
+  const discoveringClients = new WeakSet();
+
+  /** 1 s discovery (CLI default) on the first call per daemon connection, then none. */
+  function discoveryTimeout(client) {
+    if (client && typeof client === 'object' && discoveringClients.has(client)) return '0';
+    if (client && typeof client === 'object') discoveringClients.add(client);
+    return '1000';
+  }
+
   async function listConnectedBoards() {
     const channel = $.getOutput();
     let boards;
     let parsed = null;
     try {
       // gRPC BoardList (1 s discovery, same as the CLI default).
-      const response = await $.withDefaultInstance((client, instance) => client.unary('boardList', { instance, timeout: '1000' }));
+      const response = await $.withDefaultInstance((client, instance) => client.unary('boardList', { instance, timeout: discoveryTimeout(client) }));
       parsed = $.grpcConvert.boardListToCliJson(response);
     } catch (err) {
       const msg = err && err.message ? err.message : String(err || 'unknown');
@@ -47,9 +57,20 @@ module.exports = function createBoards($) {
 
     if ($._isWslEnv) {
       try {
-        const winExe = await $.resolveWindowsCliExecutable(channel);
-        const winJson = await $.runCliForJson(winExe, ['board', 'list', '--format', 'json'], channel);
-        const winParsed = JSON.parse(winJson);
+        let winParsed = null;
+        try {
+          // Resident Windows daemon (through the WSL relay); avoids the CLI start-up per call.
+          const response = await $.withWindowsInstance((client, instance) => client.unary('boardList', { instance, timeout: discoveryTimeout(client) }));
+          winParsed = $.grpcConvert.boardListToCliJson(response);
+        } catch (err) {
+          const msg = err && err.message ? err.message : String(err || 'unknown');
+          channel.appendLine($.t('daemonFallback', { op: 'board list (Windows)', msg }));
+        }
+        if (!winParsed) {
+          const winExe = await $.resolveWindowsCliExecutable(channel);
+          const winJson = await $.runCliForJson(winExe, ['board', 'list', '--format', 'json'], channel);
+          winParsed = JSON.parse(winJson);
+        }
         const winBoards = extractBoardsFromParsedList(winParsed, (item) => {
           const rawPort = item.port || 'unknown';
           return {
