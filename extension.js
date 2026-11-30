@@ -328,6 +328,9 @@ const sketchYamlLintFeature = require('./src/features/sketch-yaml-lint')({
   get vscode() { return vscode; },
 });
 const debugFeature = require('./src/features/debug')({
+  get _isWslEnv() { return _isWslEnv; },
+  get monitorTerminal() { return monitorTerminal; },
+  set monitorTerminal(value) { monitorTerminal = value; },
   getArduinoService: (...args) => getArduinoService(...args),
   commandSetFqbn: (...args) => commandSetFqbn(...args),
   commandSetPort: (...args) => commandSetPort(...args),

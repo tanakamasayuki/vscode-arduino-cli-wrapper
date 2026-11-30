@@ -1,6 +1,10 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Debug now closes the serial monitor before starting, so the pre-launch upload is not blocked by a monitor holding the port (VS Code reported only "startDebugging returned false").
+- (JA) Debug の開始前にシリアルモニターを閉じるようにしました。モニターがポートを開いたままだと事前タスクの書き込みが失敗し、「startDebugging returned false」としか表示されていませんでした。
+- (EN) Debug now explains instead of failing in the pre-launch task when, in WSL, a Windows port (such as a `wchlink://` probe on Windows) is selected, and when OpenOCD is given as a command name that is not on PATH (cores such as `ch32-riscv-ug:ch32rv` expect it there).
+- (JA) WSL で Windows 側のポート（Windows につないだ `wchlink://` のプローブなど）を選んでいる場合と、OpenOCD がコマンド名で指定されていて PATH に見つからない場合（`ch32-riscv-ug:ch32rv` などは PATH 上の OpenOCD を使う前提）に、事前タスクで失敗する前に理由と対処を表示するようにしました。
 - (EN) Fixed the serial monitor failing with "Unknown FQBN: platform ... is not installed" when the board's platform is installed only for the selected sketch.yaml profile. The monitor and its settings list now use the profile's instance (like `arduino-cli monitor --profile`), and reopen without board-specific settings if the platform is still unknown.
 - (JA) ボードのプラットフォームが sketch.yaml のプロファイル用にだけインストールされている場合、シリアルモニターが「Unknown FQBN: platform ... is not installed」で開けなかった不具合を修正しました。モニターと設定一覧の取得は選択中プロファイルのインスタンスを使い（`arduino-cli monitor --profile` と同じ）、それでも見つからない場合はボード固有の設定なしで開き直します。
 - (EN) Fixed every later command being refused with "Another command is running" after cancelling one that was waiting on a step that ignores cancellation (daemon start-up or instance initialization). A cancelled command now releases the lock within 2 seconds.

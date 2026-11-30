@@ -5,7 +5,7 @@ const path = require('path');
 /**
  * Dependencies from extension.js are injected as `$`:
  * functions: commandSetFqbn, commandSetPort, compileWithIntelliSense, ensureCliReady, formatDurationSeconds, getConfig, getFqbnFromSketchYaml, getOutput, getStoredPortInfo, isNoPortSelected, pathExists, pathExistsSafe, pickInoFromWorkspace, quoteArg, readSketchYamlInfo, readTextFile, rememberSelectedProfile, resolveProfileName, sanitizeProfileFolderName, shouldUseWindowsSerial, showError, t, writeTextFile
- * values: BUILD_DIR_NAME, CORTEX_DEBUG_ARRAY_FIELDS, STATE_FQBN, extContext, vscode
+ * values: BUILD_DIR_NAME, CORTEX_DEBUG_ARRAY_FIELDS, STATE_FQBN, _isWslEnv, extContext, monitorTerminal, vscode
  */
 const debugConfig = require('../cli/debug-config');
 
@@ -81,6 +81,24 @@ module.exports = function createDebug($) {
       }
     }
     return values.filter((v) => typeof v === 'string' && v.trim());
+  }
+
+  /** True when `exe` exists (a path) or is found on PATH (a bare command name). */
+  async function isExecutableAvailable(exe) {
+    const value = String(exe || '').trim();
+    if (!value) return false;
+    const fs = require('fs');
+    const exists = async (p) => { try { await fs.promises.access(p, fs.constants.X_OK); return true; } catch (_) { return false; } };
+    if (path.isAbsolute(value) || /[\\/]/.test(value)) return exists(value);
+    const exts = process.platform === 'win32'
+      ? ['', ...String(process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean)]
+      : [''];
+    for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+      for (const ext of exts) {
+        if (await exists(path.join(dir, value + ext))) return true;
+      }
+    }
+    return false;
   }
 
   function resolveOpenOcdExecutable(props) {
@@ -394,6 +412,12 @@ module.exports = function createDebug($) {
         $.vscode.window.showErrorMessage($.t('portUnsetWarn'));
         return;
       }
+      if (port && $._isWslEnv && $.shouldUseWindowsSerial(portInfo)) {
+        // The debug task, OpenOCD and GDB all run inside WSL and cannot reach a
+        // probe or port attached to Windows.
+        $.vscode.window.showErrorMessage($.t('debugWindowsPortFromWsl', { port }));
+        return;
+      }
 
       const sketchName = path.basename(targetDir) || 'sketch';
       const displayProfile = selectedProfile || usedFqbn || 'default';
@@ -466,6 +490,11 @@ module.exports = function createDebug($) {
       const openOcdPath = resolveOpenOcdExecutable(props);
       if (!openOcdPath) {
         $.vscode.window.showErrorMessage($.t('debugMissingOpenOcd'));
+        return;
+      }
+      if (!(await isExecutableAvailable(openOcdPath))) {
+        // e.g. cores that expect OpenOCD on PATH (debug.server.openocd.path=openocd).
+        $.vscode.window.showErrorMessage($.t('debugOpenOcdNotFound', { path: openOcdPath }));
         return;
       }
 
@@ -856,6 +885,11 @@ module.exports = function createDebug($) {
       }
 
       const configToStart = hasCortex ? cortexConfig : cppdbgConfig;
+      // The pre-launch task uploads through the serial port; an open monitor would hold it.
+      if ($.monitorTerminal) {
+        try { $.monitorTerminal.dispose(); } catch (_) { /* ignore */ }
+        $.monitorTerminal = undefined;
+      }
       channel.appendLine($.t('debugLaunchStart', { name: configToStart.name }));
       const started = await $.vscode.debug.startDebugging(workspaceFolder, configToStart);
       if (!started) {
@@ -888,6 +922,7 @@ module.exports = function createDebug($) {
     resolveDebugPropsViaGrpc,
     extractIndexedValues,
     resolveOpenOcdExecutable,
+    isExecutableAvailable,
     resolveGdbExecutable,
     normalizeCortexDebugValue,
     setNestedCortexValue,
