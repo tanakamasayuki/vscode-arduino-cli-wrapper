@@ -449,6 +449,7 @@ emit_raw = true
 - OpenOCD がデバッグプローブを開ける必要があります。OpenOCD を同梱せず `PATH` 上のものを使う前提のコアもあります（例: `ch32-riscv-ug:ch32rv` は MounRiver Studio 付属の WCH 版 OpenOCD が必要）。開始前に確認し、見つからない場合は対処方法を表示します。`PATH` に追加する（追加後は VS Code を再起動）か、プラットフォームの `platform.local.txt` で `debug.server.openocd.path` を指定してください。
 - WSL ではデバッグを WSL 内で実行します。`usbipd` でのプローブ接続と必要な udev ルールは、WSL ガイドの手順 6 を参照してください。
 - VS Code が「Unable to start debugging」としか表示しない場合は、ターミナルパネルの **Arduino: Debug Build & Upload …** タスクの出力を確認してください。書き込みに失敗すると、デバッグは開始されません。
+- 周辺レジスタの表示には、コアが指定する SVD ファイル（`debug.svd_file`）を使います。Cortex-Debug は自身で表示します。Microsoft C/C++ デバッガーの場合は Peripheral Viewer 拡張機能（`mcu-debug.peripheral-viewer`）を入れてください。構成に書き込んだ `svdPath` を読み取って表示します。チップによっては SVD を同梱していないコアもあり（esp32 4.0.0 の ESP32-P4、`ch32-riscv-ug:ch32rv` など）、その場合はログに表示します。
 - プローブを接続したまま **Compile Sketch** や **Upload Sketch** を実行しても問題ありません。
 
 ## IntelliSense と開発支援

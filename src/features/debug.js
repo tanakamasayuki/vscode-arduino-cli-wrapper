@@ -543,7 +543,10 @@ module.exports = function createDebug($) {
         return;
       }
       const scriptsDir = String(props['debug.server.openocd.scripts_dir'] || '').trim() || path.dirname(openOcdPath);
-      const svdFileRaw = String(props['debug.svd_file'] || props['debug.svdFile'] || '').trim();
+      const svdFileConfigured = String(props['debug.svd_file'] || props['debug.svdFile'] || '').trim();
+      // Cores may point at an SVD they do not ship (e.g. esp32p4 in esp32 4.0.0).
+      const svdFileRaw = svdFileConfigured && await $.pathExistsSafe(svdFileConfigured) ? svdFileConfigured : '';
+      if (svdFileConfigured && !svdFileRaw) channel.appendLine($.t('debugSvdMissing', { path: svdFileConfigured }));
       const cortexGlobal = extractCortexDebugGlobal(props);
       const candidateKeys = [];
       const seenKeys = new Set();
@@ -876,6 +879,8 @@ module.exports = function createDebug($) {
         setupCommands: []
       };
       if (preLaunchTaskLabel) cppdbgConfig.preLaunchTask = preLaunchTaskLabel;
+      // Peripheral Viewer (mcu-debug) reads `svdPath` for debuggers other than cortex-debug.
+      if (svdLaunchPath) cppdbgConfig.svdPath = svdLaunchPath;
       let cppdbgCommands = [];
       const combinedPrimary = [...overrideAttachRaw, ...overrideLaunchRaw];
       const combinedSecondary = [...postAttachRaw, ...postLaunchRaw];
@@ -912,7 +917,9 @@ module.exports = function createDebug($) {
 
       const hasCortex = !!$.vscode.extensions.getExtension('marus25.cortex-debug');
       const configsForFile = hasCortex ? [cortexConfig, cppdbgConfig] : [cppdbgConfig];
-      const launchOptions = hasCortex ? undefined : { removeTypes: ['cortex-debug'] };
+      // launch.json may be shared (e.g. a /mnt/c folder used from Windows and WSL): without
+      // Cortex-Debug here, drop only this profile's stale cortex-debug entry, not others.
+      const launchOptions = hasCortex ? undefined : { removeNames: [cortexConfig.name] };
       const launchPath = await updateLaunchJson(workspaceFolder, configsForFile, launchOptions);
       if (launchPath) {
         channel.appendLine($.t('debugLaunchUpdated', { path: launchPath }));

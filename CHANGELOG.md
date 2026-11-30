@@ -1,6 +1,10 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Debug now passes the SVD file to the Microsoft C/C++ configuration as well (`svdPath`), so the Peripheral Viewer extension shows peripheral registers with cppdbg too. An SVD that the core names but does not ship is reported in the log instead of being written.
+- (JA) Debug で、SVD ファイルを Microsoft C/C++ 用の構成にも渡すようにしました（`svdPath`）。cppdbg でも Peripheral Viewer 拡張機能で周辺レジスタを表示できます。コアが指定していても同梱されていない SVD は、構成に書かずにログで知らせます。
+- (EN) Fixed Debug removing every Cortex-Debug entry from `launch.json` when Cortex-Debug is not installed; only the current profile's entry is removed now. A folder shared between Windows and WSL lost the entries created on the other side.
+- (JA) Cortex-Debug が入っていない環境で Debug を実行すると、`launch.json` の Cortex-Debug 用の構成がすべて削除される不具合を修正しました。現在のプロファイルの構成だけを削除します。Windows と WSL で共有するフォルダーでは、もう一方で作った構成が消えていました。
 
 ## 2.0.0
 - (EN) **Overview:** the extension now downloads and manages arduino-cli itself and talks to it as a background daemon over gRPC, and its code was rebuilt as modules under `src/`. The Wokwi integration was removed. Set `arduino-cli-wrapper.path` to keep using your own arduino-cli, and turn off `arduino-cli-wrapper.useDaemon` to run every command through the CLI as before.

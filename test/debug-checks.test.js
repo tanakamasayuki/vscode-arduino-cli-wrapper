@@ -37,3 +37,27 @@ test('cppdbg connects with a longer GDB remote timeout (OpenOCD answers slowly o
   assert.deepEqual(debug.withRemoteTimeout([{ text: 'set remotetimeout 5' }]), [{ text: 'set remotetimeout 5' }]);
   assert.deepEqual(debug.withRemoteTimeout(undefined), [{ text: 'set remotetimeout 30' }]);
 });
+
+test('without Cortex-Debug, only this profile\'s cortex-debug entry is removed from a shared launch.json', async () => {
+  let written = '';
+  const existing = {
+    version: '0.2.0',
+    configurations: [
+      { name: 'Arduino Debug a (p1) (cortex-debug)', type: 'cortex-debug' },
+      { name: 'Arduino Debug b (p2) (cortex-debug)', type: 'cortex-debug' },
+      { name: 'My own cortex config', type: 'cortex-debug' },
+      { name: 'Arduino Debug a (p1) (cppdbg)', type: 'cppdbg', program: 'old' }
+    ]
+  };
+  const debug = createDebug({
+    vscode: { Uri: { file: (p) => ({ fsPath: p }) }, workspace: { fs: { createDirectory: async () => { } } } },
+    pathExists: async () => true,
+    readTextFile: async () => JSON.stringify(existing),
+    writeTextFile: async (uri, text) => { written = text; },
+    getOutput: () => ({ appendLine() { } })
+  });
+  await debug.updateLaunchJson({ uri: { fsPath: '/w' } }, [{ name: 'Arduino Debug a (p1) (cppdbg)', type: 'cppdbg', program: 'new', svdPath: '/x.svd' }],
+    { removeNames: ['Arduino Debug a (p1) (cortex-debug)'] });
+  const names = JSON.parse(written).configurations.map(c => `${c.name}|${c.program || ''}`);
+  assert.deepEqual(names, ['Arduino Debug b (p2) (cortex-debug)|', 'My own cortex config|', 'Arduino Debug a (p1) (cppdbg)|new']);
+});

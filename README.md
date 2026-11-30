@@ -444,6 +444,7 @@ Requirements and tips:
 - OpenOCD must be able to open the probe. Some cores do not ship OpenOCD and expect one on `PATH` (for example `ch32-riscv-ug:ch32rv`, which needs WCH's OpenOCD from MounRiver Studio). The command checks this before starting and tells you how to fix it: add OpenOCD to `PATH` (restart VS Code afterwards) or set `debug.server.openocd.path` in the platform's `platform.local.txt`.
 - In WSL, debugging runs inside WSL; see step 6 of the WSL guide for attaching probes with `usbipd` and the required udev rules.
 - If VS Code only reports “Unable to start debugging”, check the output of the **Arduino: Debug Build & Upload …** task in the Terminal panel; a failed upload stops the session before it starts.
+- Peripheral registers come from the SVD file named by the core (`debug.svd_file`). Cortex-Debug shows them itself; with the Microsoft C/C++ debugger, install the Peripheral Viewer extension (`mcu-debug.peripheral-viewer`), which reads the `svdPath` written to the configuration. Some cores do not ship an SVD for every chip (for example ESP32-P4 in esp32 4.0.0, or `ch32-riscv-ug:ch32rv`); the log says so.
 - Leaving the probe connected while running **Compile Sketch** or **Upload Sketch** is safe.
 
 ## IntelliSense and developer tooling
