@@ -11,3 +11,22 @@ test('OpenOCD availability: absolute paths are checked, bare names are looked up
   assert.equal(await debug.isExecutableAvailable('openocd-not-installed-xyz'), false);
   assert.equal(await debug.isExecutableAvailable(''), false);
 });
+
+test('on Windows, tool paths reported without ".exe" resolve to the .exe file', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocd-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'bin'));
+    fs.writeFileSync(path.join(dir, 'bin', 'openocd.exe'), '');
+    const debug = createDebug({});
+    const winOptions = { platform: 'win32', env: { PATHEXT: '.COM;.EXE;.BAT', PATH: path.join(dir, 'bin') } };
+    assert.equal(await debug.resolveExecutablePath(path.join(dir, 'bin', 'openocd'), winOptions), path.join(dir, 'bin', 'openocd.exe'));
+    assert.equal(await debug.resolveExecutablePath('openocd', winOptions), path.join(dir, 'bin', 'openocd.exe'));
+    assert.equal(await debug.resolveExecutablePath(path.join(dir, 'bin', 'openocd'), { platform: 'linux', env: {} }), '');
+    assert.equal(await debug.resolveExecutablePath(path.join(dir, 'bin'), winOptions), '', 'directories are not executables');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

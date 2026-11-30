@@ -83,22 +83,36 @@ module.exports = function createDebug($) {
     return values.filter((v) => typeof v === 'string' && v.trim());
   }
 
-  /** True when `exe` exists (a path) or is found on PATH (a bare command name). */
-  async function isExecutableAvailable(exe) {
+  /**
+   * Resolve `exe` to an existing file: a path is checked as is, a bare command name
+   * is looked up on PATH. On Windows the PATHEXT extensions are tried too, since
+   * arduino-cli reports tool paths without ".exe". Returns '' when not found.
+   */
+  async function resolveExecutablePath(exe, { platform = process.platform, env = process.env } = {}) {
     const value = String(exe || '').trim();
-    if (!value) return false;
+    if (!value) return '';
     const fs = require('fs');
-    const exists = async (p) => { try { await fs.promises.access(p, fs.constants.X_OK); return true; } catch (_) { return false; } };
-    if (path.isAbsolute(value) || /[\\/]/.test(value)) return exists(value);
-    const exts = process.platform === 'win32'
-      ? ['', ...String(process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean)]
+    const isFile = async (p) => { try { return (await fs.promises.stat(p)).isFile(); } catch (_) { return false; } };
+    const exts = platform === 'win32'
+      ? ['', ...String(env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean).map(e => e.toLowerCase())]
       : [''];
-    for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    const tryWithExts = async (base) => {
       for (const ext of exts) {
-        if (await exists(path.join(dir, value + ext))) return true;
+        if (await isFile(base + ext)) return base + ext;
       }
+      return '';
+    };
+    if (path.isAbsolute(value) || /[\\/]/.test(value)) return tryWithExts(value);
+    for (const dir of String(env.PATH || '').split(path.delimiter).filter(Boolean)) {
+      const found = await tryWithExts(path.join(dir, value));
+      if (found) return found;
     }
-    return false;
+    return '';
+  }
+
+  /** True when `exe` exists (a path) or is found on PATH (a bare command name). */
+  async function isExecutableAvailable(exe, options) {
+    return !!(await resolveExecutablePath(exe, options));
   }
 
   function resolveOpenOcdExecutable(props) {
@@ -487,16 +501,20 @@ module.exports = function createDebug($) {
         $.vscode.window.showErrorMessage($.t('debugMissingGdb', { prefix: props['debug.toolchain.prefix'] || '?' }));
         return;
       }
-      const openOcdPath = resolveOpenOcdExecutable(props);
-      if (!openOcdPath) {
+      const openOcdConfigured = resolveOpenOcdExecutable(props);
+      if (!openOcdConfigured) {
         $.vscode.window.showErrorMessage($.t('debugMissingOpenOcd'));
         return;
       }
-      if (!(await isExecutableAvailable(openOcdPath))) {
+      const openOcdResolved = await resolveExecutablePath(openOcdConfigured);
+      if (!openOcdResolved) {
         // e.g. cores that expect OpenOCD on PATH (debug.server.openocd.path=openocd).
-        $.vscode.window.showErrorMessage($.t('debugOpenOcdNotFound', { path: openOcdPath }));
+        $.vscode.window.showErrorMessage($.t('debugOpenOcdNotFound', { path: openOcdConfigured }));
         return;
       }
+      // Keep a bare command name as written (resolved via PATH at launch); use the
+      // real file for paths so Windows gets "openocd.exe".
+      const openOcdPath = (path.isAbsolute(openOcdConfigured) || /[\\/]/.test(openOcdConfigured)) ? openOcdResolved : openOcdConfigured;
 
       const openOcdScripts = extractIndexedValues(props, 'debug.server.openocd.scripts');
       if (openOcdScripts.length === 0) {
@@ -923,6 +941,7 @@ module.exports = function createDebug($) {
     extractIndexedValues,
     resolveOpenOcdExecutable,
     isExecutableAvailable,
+    resolveExecutablePath,
     resolveGdbExecutable,
     normalizeCortexDebugValue,
     setNestedCortexValue,
