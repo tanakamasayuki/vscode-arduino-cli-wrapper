@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Fixed the Source Backup source failing to compile with clang ("an attribute list cannot appear here"): `alignas` is now emitted before the GNU `__attribute__` lists.
+- (JA) Source Backup が生成するソースが clang でコンパイルエラー（"an attribute list cannot appear here"）になる不具合を修正しました。`alignas` を GNU の `__attribute__` より前に出力します。
 - (EN) In WSL, port listing, monitor settings, the serial monitor and uploads for Windows COM ports now use a resident Windows-side arduino-cli daemon, reached through a PowerShell relay because WSL cannot connect to the Windows daemon directly. Listing Windows ports took about 12 seconds per call with `arduino-cli.exe`; after the daemon has started (in the background when the workspace opens) it takes milliseconds. Uploads to Windows COM ports also go through this daemon, skipping the CLI start-up each time (Upload Data still runs `arduino-cli.exe`). When the Windows daemon cannot be used, `arduino-cli.exe` is run as before (retried after 5 minutes).
 - (JA) WSL で Windows の COM ポートを扱うとき、ポート一覧・モニター設定・シリアルモニター・書き込みを Windows 側に常駐させた arduino-cli daemon で行うようにしました。WSL から Windows の daemon には直接接続できないため、PowerShell で中継します。これまで `arduino-cli.exe` によるポート一覧は毎回約 12 秒かかっていましたが、daemon の起動後（ワークスペースを開いたときにバックグラウンドで起動）は数ミリ秒で取得できます。Windows の COM ポートへの書き込みもこの daemon で行うため、毎回の CLI の起動待ちがなくなります（Upload Data は引き続き `arduino-cli.exe` を使います）。Windows 側の daemon が使えない場合は従来どおり `arduino-cli.exe` を実行し、5 分後に再試行します。
 - (EN) After "Copy to project /examples" in the Examples Browser, the Arduino CLI view and the Explorer are refreshed so the copied sketch appears immediately (the Explorer could miss it on WSL `/mnt/<drive>` folders).

@@ -480,8 +480,10 @@ module.exports = function createSourceBackup($) {
     lines.push('');
     lines.push('namespace sourcebackup {');
     lines.push('');
-    if (attrs.length) lines.push(`${attrs.join(' ')}`);
-    lines.push(`alignas(${Math.max(1, Number(config?.embed?.align) || 4)}) const uint8_t blob[]${config?.embed?.progmem ? ' PROGMEM' : ''} = {`);
+    // clang rejects a C++11 attribute (alignas) after GNU __attribute__ lists, so it comes first.
+    const alignSpec = `alignas(${Math.max(1, Number(config?.embed?.align) || 4)})`;
+    lines.push(attrs.length ? `${alignSpec} ${attrs.join(' ')}` : alignSpec);
+    lines.push(`const uint8_t blob[]${config?.embed?.progmem ? ' PROGMEM' : ''} = {`);
     const body = formatAssetBytes(blob);
     if (body) lines.push(body);
     lines.push('};');
