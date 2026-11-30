@@ -2,7 +2,7 @@
 
 [English README](README.md)
 
-Arduino CLI を VS Code から「コマンドパレット」「ステータスバー」「エクスプローラー」から操作できます。カラー付きの疑似ターミナルにログを集約し、sketch.yaml のプロファイルに対応、ビルド中に IntelliSense の includePath を自動更新します。
+Arduino CLI を VS Code の「コマンドパレット」「ステータスバー」「エクスプローラー」から操作できます。arduino-cli のダウンロードと管理を拡張機能が行い、バックグラウンドの daemon と gRPC で通信します。カラー付きの疑似ターミナルにログを集約し、sketch.yaml のプロファイルに対応し、ビルドのたびに IntelliSense を最新の状態に保ちます。
 
 ![拡張機能の全体ビュー](images/main.png)
 
@@ -27,20 +27,20 @@ Arduino CLI を VS Code から「コマンドパレット」「ステータス�
   - macOS: `brew update && brew install arduino-cli`
     - その他のインストール方法は公式ドキュメント https://arduino.github.io/arduino-cli/latest/installation/ を参照してください。
 
-  ### 推奨 VS Code 拡張機能
+### 推奨 VS Code 拡張機能
 
-  この拡張機能は `extensionPack` で以下の VS Code 拡張機能を推奨しています。開発体験を高めるため、用途に応じてインストールしてください。
+この拡張機能は `extensionPack` で以下の VS Code 拡張機能を推奨しています。開発体験を高めるため、用途に応じてインストールしてください。
 
-  - **C/C++ (ms-vscode.cpptools)** – IntelliSense、コード補完、既定の `cppdbg` デバッガーなど、C/C++ 言語を扱うのに必須となる基本機能を提供します。Arduino CLI Wrapper を使う場合は常に導入しておくことをおすすめします。
-  - **Cortex-Debug (marus25.cortex-debug)** – レジスタやペリフェラルビュー、メモリマップ表示など高度なハードウェアデバッグ機能を備えています。本格的なデバッグを行う場合に導入してください。簡易的なデバッグしか行わない、あるいはデバッグ機能を使わない場合は必須ではありません。
+- **C/C++ (ms-vscode.cpptools)** – IntelliSense、コード補完、既定の `cppdbg` デバッガーなど、C/C++ 言語を扱うのに必須となる基本機能を提供します。Arduino CLI Wrapper を使う場合は常に導入しておくことをおすすめします。
+- **Cortex-Debug (marus25.cortex-debug)** – レジスタやペリフェラルビュー、メモリマップ表示など高度なハードウェアデバッグ機能を備えています。本格的なデバッグを行う場合に導入してください。簡易的なデバッグしか行わない、あるいはデバッグ機能を使わない場合は必須ではありません。
 
 2) スケッチフォルダーを開く
-- `.ino` を含むフォルダーを開くと、Compile/Upload/Monitor と FQBN/Port/Baud/Warn がステータスバーに表示されます。
+- `.ino` を含むフォルダーを開くと、Compile/Upload/Monitor と、プロファイル（または FQBN）、ポート、ボーレート、モニター設定、警告レベルがステータスバーに表示されます。
 
 3) コンパイル / 書き込み / モニタ
 - コンパイル: 「Arduino CLI: Compile Sketch」または Compile をクリック。
 - 書き込み: 「Arduino CLI: Upload Sketch」または Upload をクリック。先にポートを選択してください（プロファイル使用時でも `-p` で明示指定）。
-- モニタ: 「Arduino CLI: Monitor Serial」または Monitor をクリック。ボーレートは既定 115200、ステータスバーから変更できます。
+- モニタ: 「Arduino CLI: Monitor Serial」または Monitor をクリック。ボーレートは既定 115200 です。ボーレートとその他のモニター設定（DTR、RTS、パリティなど）はステータスバーから変更でき、接続中でも反映されます。
   - シリアルプロッターが必要な場合は、VS Code の [Teleplot](https://marketplace.visualstudio.com/items?itemName=teleplot.teleplot) などお好みの拡張機能をご利用ください。
 
 ヒント:
@@ -58,13 +58,13 @@ Arduino CLI を VS Code から「コマンドパレット」「ステータス�
 - **対象:** ビルド、書き込み、シリアルモニター、ボード一覧、インデックス更新、Command Center のコア／ライブラリ管理、ビルドプロパティの取得、モニター設定の取得。
 - **利点:** インデックスやプロファイルを毎回読み直さないため繰り返しの操作が軽く、ライブラリ一覧の取得も大幅に小さく速くなります。シリアルモニターは VS Code のターミナル内で直接動き、ボーレートやモニター設定を接続したまま変更できます。
 - **互換性:** 出力やエラーの表示は CLI と同じ形にそろえています。daemon が起動できない場合や未対応の引数がある場合は、自動的に従来の CLI 実行に切り替わります。
-- **WSL:** Windows の COM ポートについては、ポート一覧・モニター設定・シリアルモニターを Windows 側に常駐させた daemon で行います。WSL からは直接接続できないため、PowerShell で中継します。書き込みもこの daemon で行います。daemon はワークスペースを開いたときにバックグラウンドで起動します。Upload Data と、Windows 側の daemon が使えない場合は Windows 版 `arduino-cli.exe` を実行します。
+- **WSL:** Windows の COM ポートについては、ポート一覧・モニター設定・シリアルモニター・書き込みを Windows 側に常駐させた daemon で行います。WSL からは直接接続できないため、PowerShell で中継します。daemon はワークスペースを開いたときにバックグラウンドで起動します。Upload Data と、Windows 側の daemon が使えない場合は Windows 版 `arduino-cli.exe` を実行します。この daemon で初めて書き込むときは、Windows 側にプロファイルのコアやツールをインストールすることがあり、その進捗はログに表示されます。
 - **設定ファイルの変更:** Command Center で追加 URL を変更すると daemon を再起動して新しい設定を読み込みます。`sketch.yaml` を変更した場合は、プロファイルの情報を読み直します。
 - **トラブル時:** 設定 `arduino-cli-wrapper.useDaemon` を OFF にすると、すべての操作が従来の CLI 実行に戻ります。
 
 ## WSL を使ったビルド高速化ガイド
 
-Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows Subsystem for Linux) に Linux 環境を作り、ビルドだけを高速な Linux 上で行う構成が便利です。この拡張機能はコンパイル時に WSL 側の `arduino-cli` を利用しつつ、Upload / Monitor だけを Windows ネイティブの `arduino-cli.exe` に自動で切り替えるため、シリアルポート設定を二重管理する必要がありません。手順は次のとおりです。
+Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows Subsystem for Linux) に Linux 環境を作り、ビルドだけを高速な Linux 上で行う構成が便利です。この拡張機能は WSL 上で動いていることを自動で判定し、コンパイルには WSL 側の `arduino-cli` を使いつつ、書き込みやモニターでは Windows につないだボード（`COM` ポート）をそのまま使えるため、シリアルポートを WSL へ転送する必要がありません。手順は次のとおりです。
 
 1. **WSL と Linux ディストリビューションをインストール**
    ```powershell
@@ -76,7 +76,7 @@ Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows S
    インストール後、初回起動でユーザー名とパスワードを設定します。既に WSL を利用している場合はこのステップをスキップできます。
 
 2. **Arduino CLI の準備(通常は不要)**
-   - 設定 `arduino-cli-wrapper.path` が空欄(既定)なら、拡張機能が WSL 用の `arduino-cli` と、Upload / Monitor 用の Windows 版 `arduino-cli.exe` の両方を自動でダウンロードして管理します。Windows 版は起動を速くするため Windows 側の `%LOCALAPPDATA%\arduino-cli-wrapper\arduino-cli\` に置きます。
+   - 設定 `arduino-cli-wrapper.path` が空欄(既定)なら、拡張機能が WSL 用の `arduino-cli` と、Windows のポートを扱うための Windows 版 `arduino-cli.exe` の両方を自動でダウンロードして管理します。Windows 版は起動を速くするため Windows 側の `%LOCALAPPDATA%\arduino-cli-wrapper\arduino-cli\` に置きます。
    - 自分でインストールした CLI を使う場合は、WSL 内で次のようにインストールし、`arduino-cli-wrapper.path` に `arduino-cli` を指定してください(この場合、Windows 側の `arduino-cli.exe` も Windows の PATH や Arduino IDE 同梱版から自動検出します)。
    ```bash
    # WSL (Ubuntu) ターミナル内
@@ -92,18 +92,18 @@ Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows S
    - WSL 上のワークスペースで `.ino` を含むフォルダーを開きます。
    - 「Arduino CLI: Compile Sketch」を実行すると、WSL の `arduino-cli` が使用されます。ビルド成果物は Linux のファイルシステム上 (例: `/home/<user>/.arduino15/...`) に作成されます。
 
-5. **アップロード / モニタは Windows 側を自動利用**
-   - この拡張機能は WSL 環境でも、Upload / Monitor コマンドを実行すると自動的に Windows 側の `arduino-cli.exe` を起動し、`COM` ポートへ直接接続します。WSL でシリアルポートを設定する必要はありません。
+5. **書き込み / モニターで Windows のポートを使う**
+   - ポート一覧には Windows の `COM` ポートも（Windows のポートとして）表示されます。選択すると、書き込み・モニター・モニター設定は Windows 側の arduino-cli daemon で行います（上の「arduino-cli daemon (gRPC) との連携」を参照）。WSL でシリアルポートを設定する必要はありません。
 
 6. **Upload Data / Debug の注意点**
-   - Upload Data は WSL からでも Windows の `COM` ポートへ書き込めるようになりました。WSL 内でファイルシステムイメージを生成しつつ、Windows 側では自動的に `arduino-cli.exe --show-properties` と `esptool.exe` を呼び出して転送するため、`usbipd` でのデバイス転送は不要です。
-   - `Arduino CLI: Debug` は依然として WSL から Windows ホストのシリアルポートへ接続できません。`usbipd-win` でデバイスを `/dev/tty*` として認識させるか、Windows 側の VS Code / Arduino CLI で Debug を実行してください。
+   - Upload Data も WSL から Windows の `COM` ポートへ書き込めます。WSL 内でファイルシステムイメージを生成し、Windows 側では `arduino-cli.exe --show-properties` と `esptool.exe` を自動で実行して転送するため、`usbipd` でのデバイス転送は不要です。
+   - 「Arduino CLI: Debug」は、デバッグ用のタスク・OpenOCD・GDB を WSL 内で実行するため、Windows につないだポートやデバッグプローブは使えません（開始前にその旨を表示します）。`usbipd-win` でボードやプローブを WSL に接続して WSL 側のポートを選ぶか、WSL ではない Windows のウィンドウから Debug を実行してください。`usbipd` を使う場合は、Linux 側で USB デバイスを開く権限も必要です。OpenOCD に同梱の udev ルールを入れてください（例: `sudo cp <openocd>/share/openocd/contrib/60-openocd.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger`）。入れていないと OpenOCD が `LIBUSB_ERROR_ACCESS` で失敗します。
 
 7. **トラブルシューティング**
-   - `Latest arduino-cli: (unknown)` と表示された場合、GitHub API のレート制限に引っかかっています。`GITHUB_TOKEN` を VS Code の環境変数に設定するか、しばらく時間を空けて再試行してください。
+   - arduino-cli の最新版が `?` と表示された場合は、GitHub API のレート制限に達した可能性があります。しばらく時間を空けて再試行してください。
    - COM ポートが表示されないときは、Windows 側でボードが正しく認識されているか (デバイスマネージャー) を確認し、必要であればドライバーを再インストールしてください。
 
-これらの手順を踏むことで、コンパイルは WSL の高速な Linux 環境で実行しつつ、アップロードとシリアルモニターは Windows から直接行うハイブリッド運用が可能になります。
+これらの手順を踏むことで、コンパイルは WSL の高速な Linux 環境で実行しつつ、Windows につないだボードへそのまま書き込み・モニターできるハイブリッド運用が可能になります。
 
 ## 上級者向けカスタマイズ
 
@@ -123,7 +123,7 @@ Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows S
 
 ドットから始まるファイル名のため既定では隠しファイルとして扱われます。認証情報がコミットに含まれないよう、必要に応じて `.gitignore` へ追加してください（本拡張の `.gitignore` には既にエントリを用意済みです）。
 
-また、ビルド環境のタイムゾーンをコードから参照できるよう、拡張機能は既定でビルド時に次のプリプロセッサーマクロを追加します（入れ先は `.arduino-cli-flags` と同じ判定で選びます）。必要に応じて設定 **Arduino CLI Wrapper › Inject Timezone Macros** を無効化すると自動付与を停止できます。
+また、設定 **Arduino CLI Wrapper › Inject Timezone Macros** を有効にすると（既定は無効）、ビルド環境のタイムゾーンをコードから参照できるよう、ビルド時に次のプリプロセッサーマクロを追加します（入れ先は `.arduino-cli-flags` と同じ判定で選びます）。
 
 - `CLI_BUILD_TZ_IANA` – `Asia/Tokyo` のような IANA タイムゾーン ID。
 - `CLI_BUILD_TZ_POSIX` – newlib の `TZ` 変数へ設定できる POSIX 形式（例: `JST-9` や `PST8PDT,M3.2.0/2,M11.1.0/2`）。
@@ -137,14 +137,15 @@ Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows S
 
 **Ctrl+Shift+P**（macOS は **Cmd+Shift+P**）でコマンドパレットを開き、「Arduino CLI」と入力するとよく使うコマンドが並びます。主なものは次のとおりです。
 
-- **Command Center を開く** – コマンドの一覧タブ、`arduino-cli config` を扱う設定タブ、コア／ライブラリ管理タブ（インストール・更新・削除と絞り込み付き）を備えた Webview を開きます。拡張機能でできることを一度に俯瞰するのに最適です。
+- **Command Center** – コマンドの一覧、`arduino-cli config` を扱う設定（ボードマネージャーの追加 URL を含む）、コア管理、ライブラリ管理（インストール・更新・削除と絞り込み付き）の 4 つのタブを備えた Webview を開きます。拡張機能でできることを一度に俯瞰するのに最適です。
 - **CLI バージョン確認** – `arduino-cli` がインストールされているかチェックします。未設定なら手順付きのガイドが表示されます。
-- **インデックスを更新 (Update Index)** – `arduino-cli update` でボード／ライブラリのインデックスを更新します。このコマンドは VS Code を起動して最初に CLI バージョンを確認したタイミングでも自動実行されます。
+- **インデックスを更新 (Update Index)** – `arduino-cli update` でボード／ライブラリのインデックスを更新します。拡張機能も 24 時間に 1 回まで自動で実行します。
 - **コア/ライブラリをアップグレード (Upgrade Cores/Libraries)** – `arduino-cli upgrade` を実行し、インストール済みのプラットフォームやライブラリを最新化します。
 - **Board Details** – 現在選択中のプロファイル/FQBN の詳細情報を表示し、使用しているボード設定を再確認できます。
 - **Compile Sketch / Clean Compile / Upload Sketch** – 日常的なビルド／書き込みコマンドです。Clean Compile は `--clean` 付きで再ビルドし、IntelliSense の includePath を更新します。
+- **Export Binaries / Export All Binaries** – `--export-binaries` 付きでビルドし、ファームウェアのファイルをスケッチの `build/` フォルダーにコピーします。選択中のスケッチ、またはワークスペース内のすべてのスケッチとプロファイルが対象です。
 - **Build Check** – `sketch.yaml` 内の全プロファイルをまとめてビルドし、警告とエラーを一覧に集約します。
-- **Debug Sketch** – プロファイルごとのデバッグ設定を自動生成します（詳しくは「デバッグを始める（上級者向け）」を参照）。
+- **Debug** – プロファイルごとのデバッグ設定を自動生成してデバッグを開始します（詳しくは「デバッグを始める（上級者向け）」を参照）。
 
 ### ステータスバー
 
@@ -155,6 +156,7 @@ Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows S
   - ステータスバー／コマンド／Arduino CLI ツリーで最後に選んだプロファイルを表示します。プロファイル未選択でも `sketch.yaml` が存在する場合は `Profile: 未選択` を表示し、「Arduino CLI: Set Profile」で選択できます。`sketch.yaml` が無い場合は FQBN を表示し、「Arduino CLI: Set FQBN」で変更可能。
 - `$(plug) <Port>`: 現在のシリアルポート（クリックで変更）。JTAG/SWD/ISP などの書き込み装置で書き込む場合は **外部書き込み装置を使用 (JTAG/SWD/ISP など)** を選ぶと、`-p` を付けずにアップロードできます。
 - `$(watch) <Baud>`: 現在のボーレート（クリックで変更）
+- `$(settings-gear) <モニター設定>`: DTR/RTS など、ボーレート以外のモニター設定（クリックで変更。選択肢はポートのモニターから取得し、開いているモニターにも切断せずに反映します）
 - `$(megaphone) <Warnings>`: 警告レベル/verbose のバッジ（クリックで組み合わせを選択）
 
 `.ino` がないワークスペースではステータスバー項目は非表示です。FQBN/Port/Baud はワークスペースごとに保存され、再起動後も保持されます。
@@ -163,9 +165,9 @@ Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows S
 
 - エクスプローラーに「Arduino CLI」ビューを追加。
 - スケッチフォルダーを一覧表示し、`sketch.yaml` があればプロファイルも表示。
-- プロジェクト/プロファイルごとのアクション: Compile / Upload / Debug / Upload Data / Monitor / Sketch.yaml Helper / Open Examples。
-  - Debug はプロファイルノードにのみ表示され、選択したプロファイル向けに自動生成された設定で即座にデバッグを開始できます。
-- 先頭にグローバルアクション: Command Center / CLI Version / Sketch.yaml Helper / Open Inspector / Sketch.yaml Versions / Build Check / Refresh View / New Sketch。
+- プロジェクト/プロファイルごとのアクション: Compile / Export Binaries / Clean Compile / Upload / Monitor / Debug / Embed Assets / Source Backup / Upload Data / Sketch.yaml Helper / Open Examples / Inspect。
+- 先頭にグローバルアクション: Command Center / CLI Version / Sketch.yaml Helper / Local Port Rules / Open Inspector / Sketch.yaml Versions / Export All Binaries / Build Check / New Sketch / Refresh View。
+- Refresh View で `sketch.yaml` のないスケッチフォルダーを見つけると、いちばん近い親フォルダーの `sketch.yaml` をコピーします（設定 `arduino-cli-wrapper.autoCopySketchYaml` で無効化できます）。
 - スケッチ項目はワークスペースからの相対パスで表示され、ノードは既定で展開状態です。
 
 ## ビルドとアップロードの基本
@@ -220,7 +222,7 @@ Helper・版チェックでは未保存の `sketch.yaml` もエディターの�
 
 ### ツール連携と細かな操作
 
-- **Monitor Serial** – シリアルモニタを開き、ポートとボーレートを指定できます（既定は 115200）。ポートが使用中の場合は注意点も表示します。
+- **Monitor Serial** – VS Code のターミナルでシリアルモニターを開きます（既定 115200）。入力した文字は Enter で 1 行ずつ送信し、Ctrl+C またはターミナルを閉じると終了します。sketch.yaml のプロファイルを選択している場合は、そのボードのモニター既定値を使います。DTR、RTS、パリティなど、ポートのモニターが提供する設定は **Monitor Settings**（またはステータスバー）から変更できます。
 - **Configure IntelliSense** – ビルドを走らせずに `.vscode/c_cpp_properties.json` を再生成し、最新のコンパイルフラグをエディタに反映します。
 - **Run Command** – UI にないオプションを試したいときに、任意の引数を `arduino-cli` へ直接渡せます。
 - **Inspector** – ビルド後に生成される map ファイルやセクションサイズを解析し、メモリ使用量を一目で把握できます。クリーンビルドが必要なときは **Clean build (--clean)** チェックを有効にしてください。既定では OFF なので手早い確認では既存ビルドを再利用します。
@@ -254,7 +256,7 @@ Helper・版チェックでは未保存の `sketch.yaml` もエディターの�
 
 ### Upload Data (ESP32)
 
-- スケッチ直下に `data/` フォルダーが必要です。スケッチに `#include <LittleFS.h>` または `#include <SPIFFS.h>` を含めてください。
+- スケッチ直下に `data/` フォルダーが必要です。スケッチに `#include <LittleFS.h>` または `#include <SPIFFS.h>` を含めてください。フォルダーがない場合は、作成するかを確認します。
 - `mklittlefs` または `mkspiffs` でイメージを生成し、`esptool` で SPIFFS パーティションに書き込みます。
 - `arduino-cli compile --show-properties` の結果からツールや速度を取得し、ビルド出力中の `partitions.csv` を解析してオフセット/サイズを特定します。
 - フラッシュ前にシリアルモニタを閉じ、完了後に自動で再オープンします。
@@ -428,27 +430,26 @@ emit_raw = true
 
 ## デバッグを始める（上級者向け）
 
-- **Debug Sketch** – プロファイルに紐づくデバッガー設定を Arduino CLI から自動取得し、Cortex-Debug が入っていれば `cortex-debug`、なければ Microsoft C/C++ デバッガーを `request: "launch"` 付きで起動します。従来の「アタッチするプロセスを選択してください」ダイアログは表示されません。
-  - ボードによっては JTAG／USB シリアル／プローブ経由など複数のデバッグ接続方式があり、追加設定が必要なケースがあります。その際はエクスプローラーのデバッグヘルパーから該当プロファイルを選び、接続方法に応じた設定を反映してください。
-  - デバッグは VS Code の公式 C/C++ 拡張機能が提供する `cppdbg` と、追加拡張機能である `cortex-debug` の両方をサポートしています。Arduino IDE でも機能が豊富な `cortex-debug` を利用しているため、可能であれば `cortex-debug` のインストールをおすすめします。
+- **Debug** – 選択したプロファイルについて、Arduino CLI がボード向けに解決したデバッグ情報（`arduino-cli debug --info` と同じ。プログラマー別の設定も含む）からタスクと起動構成を生成し、デバッグを開始します。Cortex-Debug が入っていれば `cortex-debug`、なければ Microsoft C/C++ デバッガー（`cppdbg`）を使います。
+  - Arduino IDE も機能が豊富な `cortex-debug` を使っているため、可能であれば `cortex-debug` のインストールをおすすめします。
 
 ### 手順
 
-1. **プロファイルと環境を整える。** `sketch.yaml` でデバッグ対象のプロファイルを既定にするか、コマンド実行時に選べるようにしておきます。シリアルポートやローカルビルドパス設定も合わせて確認しておくと生成されるタスクがハードウェアと一致します。
-2. **「Arduino CLI: Debug Sketch」を実行する。** 対象スケッチとプロファイルを選ぶと `.vscode/` に 2 つのファイルが生成されます。
-  - `tasks.json` に **Arduino: Debug Build & Upload …** タスクが追加され、プローブ接続を維持したまま書き込みできます。ローカルビルドパス設定やプロファイル固有の CLI 引数も反映されます。
-  - `launch.json` に Cortex-Debug 用（拡張機能がある場合）と Microsoft C/C++ 用の構成が追加されます。必要な OpenOCD / GDB 設定は Arduino CLI の出力から取り込まれるため、手作業で調整する必要はありません。
-   このコマンドはプロファイルごとに初回実行が必須です。コアやボードパッケージ、ツールのバージョンを更新した際も再実行して最新情報を取り込みましょう。
-   実行中は `arduino-cli compile --show-properties` などを解析し、自動生成した設定を使って即座にデバッグビルドを走らせます。ファイル更新後に同じコマンドが書き込みまで完了させ、Arduino が用意した `thb setup`（`setup()` の先頭）で停止した状態のセッションが開きます。
-  初回はデバッグオプション付きで全ソースを再コンパイルするため時間がかかります。VS Code から「preLaunchTask 'Arduino: Debug Build & Upload MyProject (debugProfile)' を待機しています...」（スケッチ/プロジェクト名やプロファイル名は環境によって異なります）というダイアログが出ることがありますが、「そのままデバッグする」ボタンを押さずにそのまま待てばコンパイルと書き込みが完了し、自動的にデバッグが開始されます。
-3. **構成を最新に保つ。** ハードウェアやプロファイルを切り替えたとき、あるいは Arduino CLI やツールチェーンを更新したときは再度コマンドを実行してタスクと起動設定を再生成してください。
-4. **生成済みの設定を活用する。** 前回から変更がない場合は Run and Debug ビューや **F5** からデバッグを開始して構いません。どちらもコマンドが作成した構成とビルド成果物を再利用します。
-5. **必要に応じてカスタマイズする。** 生成された `launch.json` は自由に編集できます（例: `overrideAttachCommands` の追加、semihosting コマンド、別の SVD への切り替えなど）。再生成時は可能な限りマージされます。ツールチェーンを入れ替えたら、Arduino CLI から新しいパスを取得するためにもう一度コマンドを実行してください。
+1. **プロファイルと環境を整える。** デバッグするプロファイルを選び、シリアルポート（または **外部書き込み装置**）とローカルビルドパス設定を確認しておくと、生成されるタスクがハードウェアと一致します。
+2. **「Arduino CLI: Debug」を実行する。** 対象スケッチとプロファイルを選ぶと、`.vscode/` に 2 つのファイルを書き込みます。
+   - `tasks.json` に **Arduino: Debug Build & Upload …** タスクが追加されます。デバッグ用オプション（`-Og -g3`）でビルドして書き込みます。ローカルビルドパス設定とプロファイルも反映されます。
+   - `launch.json` に Cortex-Debug 用（拡張機能がある場合）と Microsoft C/C++ 用の構成が追加されます。OpenOCD / GDB の設定は Arduino CLI から取り込みます。
 
-ヒント:
-- デバッガー向け設定は拡張機能が自動生成します。「Arduino CLI: Debug Sketch」を実行するたびに `arduino-cli compile --show-properties` などを解析するため、引数を手動で管理する必要はありません。
-- デバッグビルド実行中は Arduino Logs 端末が前面に来るので、OpenOCD のログをリアルタイムに確認できます。
-- プローブを接続したまま **Compile Sketch** や **Upload Sketch** を実行しても問題ありません。同じビルドパスを共有するため、`launch.json` の ELF と直近の書き込み内容が一致します。
+   続けてデバッグを開始します。事前タスクがビルドと書き込みを行い、OpenOCD と GDB が起動して `setup()`（`thb setup`）で停止します。シリアルモニターを開いている場合は、書き込みのため先に閉じます。初回はデバッグ用オプションで全体を再ビルドするため時間がかかります。VS Code に「preLaunchTask … を待機しています」と表示されても、「そのままデバッグする」を押さずに待ってください。
+3. **構成を最新に保つ。** ハードウェアやプロファイルを切り替えたとき、コアやツールを更新したときは、もう一度「Arduino CLI: Debug」を実行してください。タスクと起動構成を作り直して新しいセッションを開始します。
+4. **生成済みの設定を活用する。** 前回から変更がない場合は、Run and Debug ビューや **F5** からデバッグを開始できます。
+5. **必要に応じてカスタマイズする。** 生成された `launch.json` は編集できます（コマンドの追加、別の SVD への切り替えなど）。同じ名前の構成は次回の実行で置き換わるため、大きく変更する場合は別の名前で保存してください。
+
+必要な環境とヒント:
+- OpenOCD がデバッグプローブを開ける必要があります。OpenOCD を同梱せず `PATH` 上のものを使う前提のコアもあります（例: `ch32-riscv-ug:ch32rv` は MounRiver Studio 付属の WCH 版 OpenOCD が必要）。開始前に確認し、見つからない場合は対処方法を表示します。`PATH` に追加する（追加後は VS Code を再起動）か、プラットフォームの `platform.local.txt` で `debug.server.openocd.path` を指定してください。
+- WSL ではデバッグを WSL 内で実行します。`usbipd` でのプローブ接続と必要な udev ルールは、WSL ガイドの手順 6 を参照してください。
+- VS Code が「Unable to start debugging」としか表示しない場合は、ターミナルパネルの **Arduino: Debug Build & Upload …** タスクの出力を確認してください。書き込みに失敗すると、デバッグは開始されません。
+- プローブを接続したまま **Compile Sketch** や **Upload Sketch** を実行しても問題ありません。
 
 ## IntelliSense と開発支援
 
@@ -479,6 +480,8 @@ clangd などの設定で `<ワークスペース>/.vscode/compile_commands.json
 - `arduino-cli-wrapper.localBuildPath`: `--build-path` を自動で `.build/<プロファイル>` に設定し、ビルド成果物をプロジェクト直下にまとめます
 - `arduino-cli-wrapper.verbose`: コンパイル/書き込み時に `--verbose` を付与（ステータスバーのトグルと同期）
 - `arduino-cli-wrapper.compileWarnings`: `arduino-cli compile` に渡す警告レベル (`--warnings`) を指定（ステータスバーのトグルと同期）
+- `arduino-cli-wrapper.injectTimezoneMacros`: ホストのタイムゾーンを表す `CLI_BUILD_TZ_*` マクロをビルドと Inspector に追加（既定: OFF）
+- `arduino-cli-wrapper.autoCopySketchYaml`: Refresh View で `sketch.yaml` のないスケッチフォルダーを見つけたとき、いちばん近い親フォルダーの `sketch.yaml` をコピー（既定: ON）
 - `arduino-cli-wrapper.lint.m5gfxIncludes`: Include 順チェックで M5GFX 系として扱うヘッダー一覧
 - `arduino-cli-wrapper.lint.fsIncludes`: Include 順チェックで FS 系として扱うヘッダー一覧
 
@@ -493,19 +496,22 @@ clangd などの設定で `<ワークスペース>/.vscode/compile_commands.json
 
 - VS Code 1.84.0 以降
 - インターネット接続（初回の arduino-cli ダウンロード時。`arduino-cli-wrapper.path` を指定する場合は不要）
+- WSL: Windows 側の daemon への中継に Windows PowerShell（Windows に標準搭載）を使います
+
+## トラブルシューティング
+
+- 実行ファイルが見つからない: `arduino-cli-wrapper.path` を空欄にして拡張機能が管理する arduino-cli を使うか、フルパスを設定してください。
+- ボードが検出されない: ケーブル/ドライバー/ポートを確認し、「Arduino CLI: List Connected Boards」で確認してください。
+- CLI と動きが違う: 設定 `arduino-cli-wrapper.useDaemon` を OFF にすると、すべての操作を CLI で実行するので比較できます。
+- Upload Data: `data/` が存在するか、スケッチに `SPIFFS.h` または `LittleFS.h` を含めているか確認してください。
+- Debug: 「デバッグを始める（上級者向け）」の「必要な環境とヒント」を参照してください。
 
 ## Third-Party Notices
 
 - Highlight.js (core, cpp grammar, VS2015 theme) (c) 2006-2023 highlight.js authors, BSD-3-Clause. License: https://github.com/highlightjs/highlight.js/blob/main/LICENSE
 - arduino-cli の gRPC 定義 (`proto/cc/arduino/cli/`) (c) ARDUINO SA, Apache-2.0. Source: https://github.com/arduino/arduino-cli/tree/master/rpc
 - `google/rpc/status.proto` (c) Google LLC, Apache-2.0.
-- @grpc/grpc-js, @grpc/proto-loader (c) gRPC authors, Apache-2.0、protobufjs (c) Daniel Wirtz, BSD-3-Clause（npm 依存パッケージ）。
-
-## トラブルシューティング
-
-- 実行ファイルが見つからない: `arduino-cli-wrapper.path` にフルパスを設定してください。
-- ボードが検出されない: ケーブル/ドライバー/ポートを確認し、「Arduino CLI: List Connected Boards」で確認してください。
-- Upload Data: `data/` が存在するか、スケッチに `SPIFFS.h` または `LittleFS.h` を含めているか確認してください。
+- @grpc/grpc-js, @grpc/proto-loader (c) gRPC authors, Apache-2.0、protobufjs (c) Daniel Wirtz, BSD-3-Clause、yaml (c) Eemeli Aro, ISC（npm 依存パッケージ）。
 
 ## リリース手順
 

@@ -2,7 +2,7 @@
 
 [日本語READMEはこちら](README.ja.md)
 
-VS Code extension to run Arduino CLI from the command palette, status bar, and an Explorer view. It streams colored logs to a pseudo terminal, supports sketch.yaml profiles, and updates IntelliSense includePath during builds.
+VS Code extension to run Arduino CLI from the command palette, status bar, and an Explorer view. It downloads and manages arduino-cli for you, talks to it as a background daemon over gRPC, streams colored logs to a pseudo terminal, supports sketch.yaml profiles, and keeps IntelliSense in sync with every build.
 
 ![Arduino CLI Wrapper overview](images/main.png)
 
@@ -35,12 +35,12 @@ This extension declares an `extensionPack` so you can pull in the supporting too
 - **Cortex-Debug (marus25.cortex-debug)** – Adds advanced hardware-debug tooling such as register, peripheral, and memory views. Recommended when you rely on the debugger; optional if you only need lightweight or no debugging.
 
 2) Open a sketch folder
-- When a folder contains `.ino`, the status bar shows Compile/Upload/Monitor plus FQBN/Port/Baud/Warn.
+- When a folder contains `.ino`, the status bar shows Compile/Upload/Monitor plus Profile (or FQBN), Port, Baud, Monitor Settings and Warnings.
 
 3) Compile / Upload / Monitor
 - Build: run "Arduino CLI: Compile Sketch" or click Compile.
 - Upload: run "Arduino CLI: Upload Sketch" or click Upload. Select the serial port first; the extension passes `-p` explicitly even when using profiles.
-- Monitor: run "Arduino CLI: Monitor Serial" or click Monitor. Baudrate defaults to 115200 and can be changed from the status bar.
+- Monitor: run "Arduino CLI: Monitor Serial" or click Monitor. Baudrate defaults to 115200; it and the other monitor settings (DTR, RTS, parity, ...) can be changed from the status bar, even while connected.
   - Need a serial plotter? Install a VS Code extension such as [Teleplot](https://marketplace.visualstudio.com/items?itemName=teleplot.teleplot) or any preferred tool.
 
 Tips:
@@ -58,13 +58,13 @@ The extension starts arduino-cli in the background as `arduino-cli daemon` and t
 - **Covered:** compile, upload, serial monitor, board listing, index updates, Command Center core/library management, build property lookups and monitor settings.
 - **Benefits:** indexes and profiles are not reloaded for every command, so repeated operations are lighter, and the library list is much smaller and faster to fetch. The serial monitor runs directly in a VS Code terminal and baudrate or monitor settings can be changed while connected.
 - **Compatibility:** output and errors are shaped like the CLI's. When the daemon cannot start or an argument is not supported, the extension automatically runs the CLI as before.
-- **WSL:** for Windows COM ports, port listing, monitor settings and the serial monitor use a resident Windows-side daemon, reached through a PowerShell relay (WSL cannot connect to it directly). Uploads use it too. It starts in the background when the workspace opens. Upload Data, and any operation while the Windows daemon is unavailable, run the Windows `arduino-cli.exe`.
+- **WSL:** for Windows COM ports, port listing, monitor settings, the serial monitor and uploads use a resident Windows-side daemon, reached through a PowerShell relay (WSL cannot connect to it directly). It starts in the background when the workspace opens. Upload Data, and any operation while the Windows daemon is unavailable, run the Windows `arduino-cli.exe`. The first upload through it may install the profile's platform and tools on the Windows side; progress is shown in the log.
 - **Configuration changes:** editing additional URLs in the Command Center restarts the daemon so the new settings apply; editing `sketch.yaml` reloads profile information.
 - **Troubleshooting:** turn off `arduino-cli-wrapper.useDaemon` to run every operation through the CLI again.
 
 ## Speeding up builds with WSL
 
-If Arduino CLI builds feel slow on Windows, you can offload compilation to a Linux environment by using WSL (Windows Subsystem for Linux). This extension automatically detects that you are running inside WSL, uses the Linux `arduino-cli` for compile tasks, and still relies on `arduino-cli.exe` on Windows for upload/monitor so you do not have to configure serial ports twice. Follow the steps below.
+If Arduino CLI builds feel slow on Windows, you can offload compilation to a Linux environment by using WSL (Windows Subsystem for Linux). This extension automatically detects that you are running inside WSL, uses the Linux `arduino-cli` for compile tasks, and still reaches boards connected to Windows (`COM` ports) for upload/monitor, so you do not have to forward serial ports into WSL. Follow the steps below.
 
 1. **Install WSL and a Linux distribution**
    ```powershell
@@ -91,18 +91,18 @@ If Arduino CLI builds feel slow on Windows, you can offload compilation to a Lin
 4. **Compile on Linux**
    - Open your sketch folder while connected to WSL and run **Arduino CLI: Compile Sketch**. Linux-side build outputs (e.g. under `/home/<user>/.arduino15/`) are created automatically.
 
-5. **Upload / Monitor stay on Windows**
-   - When you trigger Upload or Monitor, the extension switches to `arduino-cli.exe` on Windows, connecting to `COM` ports directly. No extra serial configuration inside WSL is required.
+5. **Upload / Monitor reach Windows ports**
+   - Port lists include the Windows `COM` ports (labelled as Windows ports). When one is selected, Upload, Monitor and monitor settings run against the Windows-side arduino-cli daemon (see "arduino-cli daemon (gRPC)" above), so no serial configuration inside WSL is required.
 
 6. **Upload Data and Debug notes**
-   - Upload Data now bridges both sides automatically: the filesystem image is built inside WSL, yet when a Windows `COM` port is selected the extension reruns `arduino-cli.exe --show-properties` plus `esptool.exe` on Windows to program the board—no `usbipd` forwarding is required.
-   - `Arduino CLI: Debug` still cannot access Windows-hosted serial ports from WSL. Either forward the USB device into WSL with `usbipd-win` (so it appears under `/dev/tty*`) or run Debug from Windows instead.
+   - Upload Data bridges both sides automatically: the filesystem image is built inside WSL, and when a Windows `COM` port is selected the extension runs `arduino-cli.exe --show-properties` and `esptool.exe` on Windows to program the board—no `usbipd` forwarding is required.
+   - `Arduino CLI: Debug` runs the debug task, OpenOCD and GDB inside WSL, so it cannot use ports or probes attached to Windows (the command tells you so before starting). Either attach the board or probe to WSL with `usbipd-win` and select its WSL port, or run Debug from a Windows (non-WSL) window. With `usbipd`, Linux also needs permission to open the USB device: install the udev rules shipped with OpenOCD (for example `sudo cp <openocd>/share/openocd/contrib/60-openocd.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger`), otherwise OpenOCD fails with `LIBUSB_ERROR_ACCESS`.
 
 7. **Troubleshooting tips**
-   - Seeing `Latest arduino-cli: (unknown)` usually means the GitHub API rate limit was exceeded. Set `GITHUB_TOKEN` in your environment or retry later.
+   - If the latest arduino-cli version shows as `?`, the GitHub API rate limit was probably exceeded; retry later.
    - If a `COM` port does not appear, confirm that Windows detects the board in Device Manager and reinstall drivers when necessary.
 
-With this hybrid setup you get the best of both worlds: fast Linux-based builds and seamless serial access through Windows.
+With this hybrid setup you get the best of both worlds: fast Linux-based builds and direct access to boards connected to Windows.
 
 ## Advanced customization
 
@@ -122,7 +122,7 @@ If you must inject extra `build.extra_flags` on every compile, you can place an 
 
 Because the filename starts with a dot it stays hidden by default. Add it to source control ignore lists (the extension’s `.gitignore` already contains an entry) so credentials never leak into commits.
 
-In addition, the extension injects the following preprocessor macros by default so sketches can consume the build host’s timezone without touching `.arduino-cli-flags`. Disable **Arduino CLI Wrapper › Inject Timezone Macros** if you prefer to manage these flags yourself.
+In addition, when **Arduino CLI Wrapper › Inject Timezone Macros** is enabled (off by default), the extension adds the following preprocessor macros to every compile so sketches can use the build host’s timezone without touching `.arduino-cli-flags` (they go into the same build property chosen as described above).
 
 - `CLI_BUILD_TZ_IANA` – IANA timezone identifier such as `Asia/Tokyo`.
 - `CLI_BUILD_TZ_POSIX` – POSIX expression suitable for newlib’s `TZ` (e.g. `JST-9` or `PST8PDT,M3.2.0/2,M11.1.0/2`).
@@ -136,14 +136,15 @@ In addition, the extension injects the following preprocessor macros by default 
 
 Press **Ctrl+Shift+P** (or **Cmd+Shift+P** on macOS) and type “Arduino CLI:” to see the most common commands. Highlights:
 
-- **Open Command Center** – Launches the dedicated webview with three tabs: a command overview, a configuration view for `arduino-cli config`, and management panels for cores and libraries (complete with install/update/uninstall buttons and filters). This is the fastest way to explore everything the extension exposes.
+- **Command Center** – Launches the dedicated webview with four tabs: a command overview, a configuration view for `arduino-cli config` (including additional board manager URLs), and management panels for cores and for libraries (with install/update/uninstall buttons and filters). This is the fastest way to explore everything the extension exposes.
 - **Check CLI Version** – Confirms that `arduino-cli` is installed and reachable. If it is missing, the extension shows a friendly setup guide.
-- **Update Index** – Runs `arduino-cli update` to refresh board and library metadata. The command also runs automatically the first time you check the CLI version during a VS Code session.
+- **Update Index** – Runs `arduino-cli update` to refresh board and library metadata. The extension also runs it automatically at most once every 24 hours.
 - **Upgrade Cores/Libraries** – Executes `arduino-cli upgrade` so installed platforms and libraries pick up the latest releases from the refreshed index.
 - **Board Details** – Shows the technical info for the currently selected profile/FQBN, making it easy to verify you picked the right board package.
 - **Compile Sketch / Clean Compile / Upload Sketch** – Everyday build and upload automation. Clean Compile rebuilds with `--clean`, refreshing IntelliSense include paths so swapped libraries or platforms are reflected immediately.
+- **Export Binaries / Export All Binaries** – Compile with `--export-binaries` to copy the firmware files into the sketch's `build/` folder, for the selected sketch or for every sketch and profile in the workspace.
 - **Build Check** – Runs through every profile declared in `sketch.yaml`, compiling each with full warnings and presenting a consolidated summary of errors and warnings.
-- **Debug Sketch** – Generates profile-aware debug assets; see “Debug your sketch (advanced)” for the full walkthrough before running it the first time.
+- **Debug** – Generates profile-aware debug configurations and starts a session; see “Debug your sketch (advanced)” for the full walkthrough before running it the first time.
 
 ### Status bar
 
@@ -154,6 +155,7 @@ Press **Ctrl+Shift+P** (or **Cmd+Shift+P** on macOS) and type “Arduino CLI:”
    - Shows the profile you last selected via "Arduino CLI: Set Profile" or the Arduino CLI tree. If no profile is recorded but any `sketch.yaml` exists, it displays `Profile: Not set` and opens the profile picker. When no profile-enabled sketches are found, it falls back to the current FQBN and lets you change it via "Arduino CLI: Set FQBN".
 - `$(plug) <Port>`: shows current serial port (click to change). Pick **External programmer (JTAG/SWD/ISP)** when you flash through a dedicated programmer so uploads skip passing `-p`.
 - `$(watch) <Baud>`: shows current baudrate (click to change)
+- `$(settings-gear) <Monitor settings>`: shows monitor settings other than the baudrate, such as DTR/RTS (click to change; the list comes from the port's monitor, and changes apply to an open monitor without reconnecting)
 - `$(megaphone) <Warnings>`: shows compile warnings/verbose badge (click to pick combinations)
 
 Status bar items are hidden when the workspace has no `.ino` files. FQBN/Port/Baud are stored per workspace and persist across restarts.
@@ -162,9 +164,9 @@ Status bar items are hidden when the workspace has no `.ino` files. FQBN/Port/Ba
 
 - Adds an "Arduino CLI" view under Explorer.
 - Lists detected sketch folders; shows profiles from `sketch.yaml` when available.
-- Per project/profile actions: Compile, Upload, Debug, Upload Data, Monitor, Sketch.yaml Helper, Open Examples.
-  - Debug appears on profile nodes only so you can launch the generated debug configuration for the selected profile in one click.
-- Global actions at the top: Command Center, CLI Version, Sketch.yaml Helper, Open Inspector, Sketch.yaml Versions, Build Check, Refresh View, New Sketch.
+- Per project/profile actions: Compile, Export Binaries, Clean Compile, Upload, Monitor, Debug, Embed Assets, Source Backup, Upload Data, Sketch.yaml Helper, Open Examples, Inspect.
+- Global actions at the top: Command Center, CLI Version, Sketch.yaml Helper, Local Port Rules, Open Inspector, Sketch.yaml Versions, Export All Binaries, Build Check, New Sketch, Refresh View.
+- When Refresh View finds a sketch folder without `sketch.yaml`, it copies the closest parent `sketch.yaml` into it (turn off with `arduino-cli-wrapper.autoCopySketchYaml`).
 - Sketch items display workspace-relative paths, and nodes are expanded by default.
 
 ## Build and upload fundamentals
@@ -219,7 +221,7 @@ For the Helper and version checks, open editor buffers take precedence over disk
 
 ### Fine-tune your tooling
 
-- **Monitor Serial** – Opens a serial terminal with selectable port and baudrate (default 115200). Helpful tips appear if the port is busy.
+- **Monitor Serial** – Opens the serial monitor in a VS Code terminal (default 115200 baud). Typed text is sent line by line when you press Enter; press Ctrl+C or close the terminal to quit. When a sketch.yaml profile is selected, the profile's board settings are used for monitor defaults. Use **Monitor Settings** (or the status bar) to change DTR, RTS, parity and other settings reported by the port's monitor.
 - **Configure IntelliSense** – Regenerates `.vscode/c_cpp_properties.json` using the latest compiler flags without running a build.
 - **Run Command** – Lets you pass custom arguments straight to `arduino-cli` when you need an advanced flag that the UI does not expose.
 - **Inspector** – Examines the generated map file, ELF sections, and other build artifacts so you can understand memory usage at a glance. Use the **Clean build (--clean)** toggle when you need a fresh compile; it defaults to off so quick inspections reuse the existing build.
@@ -247,7 +249,7 @@ All command logs are unified in a dedicated pseudo terminal with ANSI colors so 
 
 ### Upload Data (ESP32)
 
-- Requires a `data/` folder under your sketch directory and an ESP32 filesystem include in the sketch (`#include <LittleFS.h>` or `#include <SPIFFS.h>`).
+- Requires a `data/` folder under your sketch directory and an ESP32 filesystem include in the sketch (`#include <LittleFS.h>` or `#include <SPIFFS.h>`). If the folder is missing, the command offers to create it.
 - Builds an image via `mklittlefs` or `mkspiffs` and flashes it with `esptool` to the SPIFFS partition.
 - Reads tool paths and upload speed from `arduino-cli compile --show-properties` and parses `partitions.csv` in the build output to find offset/size.
 - Closes an open serial monitor before flashing and reopens it after.
@@ -257,7 +259,7 @@ All command logs are unified in a dedicated pseudo terminal with ANSI colors so 
 
 Asset generation is provided by the published [`embed-asset-tool`](https://www.npmjs.com/package/embed-asset-tool) package, which can also run as a standalone CLI. The extension uses the same package API for manual commands, pre-build regeneration, and diagnostics.
 
-**Arduino CLI: Embed Assets** is the quickest option: open the Arduino CLI explorer, use the `Embed Assets` action in the profile section (it appears above `Upload Data`), drop files under `assets/` or any sketch-root folder whose name starts with `assets_` (for example `assets_wifi/` or `assets_ui/`), and the extension regenerates `<folder>_embed.h` with a `PROGMEM` byte array and length constant for each file. Each header reuses the folder name for the exported arrays and symbols (`assets_wifi_file_names`, etc.) so multiple asset bundles can coexist. If neither the base `assets/` nor any `assets_*` folder exists yet, the manual action bootstraps `assets/` for you; compile-time auto-regeneration continues to skip headers when their source folder doesn't exist so builds no longer recreate them unexpectedly. Add a `.assetsignore` file inside each assets folder to skip files or directories with gitignore-style rules (e.g., use `# comment`, `foo/`, `*.psd`, `**/tmp/**`, `!important.bin`), and the generator will only embed the files you keep. Unicode or symbol-heavy filenames are still embedded; the extension now hashes those paths to create valid, unique C++ identifiers automatically.
+**Arduino CLI: Embed Assets** is the quickest option: open the Arduino CLI explorer, use the `Embed Assets` action in the profile section (it appears above `Upload Data`), drop files under `assets/` or any sketch-root folder whose name starts with `assets_` (for example `assets_wifi/` or `assets_ui/`), and the extension regenerates `<folder>_embed.h` with a `PROGMEM` byte array and length constant for each file. Each header reuses the folder name for the exported arrays and symbols (`assets_wifi_file_names`, etc.) so multiple asset bundles can coexist. If neither the base `assets/` nor any `assets_*` folder exists yet, the manual action bootstraps `assets/` for you; compile-time auto-regeneration continues to skip headers when their source folder doesn't exist so builds no longer recreate them unexpectedly. Add a `.assetsignore` file inside each assets folder to skip files or directories with gitignore-style rules (e.g., use `# comment`, `foo/`, `*.psd`, `**/tmp/**`, `!important.bin`), and the generator will only embed the files you keep. Unicode or symbol-heavy filenames are still embedded; the extension hashes those paths to create valid, unique C++ identifiers automatically.
 
 Need more control? Drop an `.assetsconfig` file next to `.assetsignore` and describe how the folder should be processed using the INI-style sections shown below:
 
@@ -424,25 +426,25 @@ emit_raw = true
 
 ## Debug your sketch (advanced)
 
-- **Debug Sketch** – Generates matching tasks and launch configurations for each profile by reusing the board’s debugger metadata discovered through Arduino CLI. If Cortex-Debug is installed it launches a `cortex-debug` session; otherwise it falls back to the Microsoft C/C++ debugger with `request: "launch"` already set so the old “select a process to attach” prompt no longer appears.
+- **Debug** – Generates matching tasks and launch configurations for the selected profile from the debugger information that Arduino CLI resolves for the board (the same as `arduino-cli debug --info`, including programmer-specific settings), then starts the session. If Cortex-Debug is installed it launches a `cortex-debug` session; otherwise it uses the Microsoft C/C++ debugger (`cppdbg`).
 
 ### Step-by-step workflow
 
-1. **Pick the profile and environment.** Set the profile you want to debug as the default in `sketch.yaml` (or be ready to pick it when prompted) and double-check related settings such as the serial port or Local Build Path so the generated tasks line up with your hardware.
-2. **Run “Arduino CLI: Debug Sketch”.** Choose the sketch and target profile when prompted. The command produces two artefacts under `.vscode/`:
-  - `tasks.json` gains **Arduino: Debug Build & Upload …** so you can flash the firmware with the probe attached. The task honours the Local Build Path setting and the profile’s CLI arguments.
-  - `launch.json` gains a Cortex-Debug entry (if the extension is installed) and a Microsoft C/C++ fallback. The extension lifts the necessary OpenOCD and GDB settings straight from Arduino CLI output, and the cppdbg variant always sets `"request": "launch"` to skip the old “select process” prompt.
-   Run this command at least once per profile—the generated files are required before any debug session can start. Re-run it whenever cores, board packages, or tool versions change so the tasks stay in sync with the data discovered from Arduino CLI.
-   While generating these files the extension parses `arduino-cli compile --show-properties` and related board metadata so the launch settings mirror your CLI environment. Once the files are refreshed the extension immediately runs the Arduino CLI debug build task and launches the matching configuration, dropping you into a halted session without extra clicks—the first breakpoint is Arduino’s `thb setup`, so you start paused at `setup()`.
-  The first run rebuilds every translation unit with debug options, so expect a noticeably longer compile. VS Code might show a dialog such as “Waiting for preLaunchTask 'Arduino: Debug Build & Upload MyProject (debugProfile)'…” (sketch/project and profile names vary); ignore the **Debug Anyway** button and just wait—once the pre-launch task finishes, the upload completes and the debugger starts automatically.
-3. **Keep configurations fresh.** Rerun **Arduino CLI: Debug Sketch** whenever you change hardware, switch profiles, or update Arduino CLI/tooling—the command regenerates tasks, rewrites launch settings, and starts a new debug session so everything stays aligned.
-4. **Reuse the generated setup.** When nothing has changed since the last run, you can start debugging from the Run and Debug view or by pressing **F5**; both paths reuse the configuration and build output created by the command.
-5. **Customise if needed.** You can edit the generated `launch.json`—for example to change `overrideAttachCommands`, add semihosting commands, or point to a different SVD file. The wrapper will merge the next regeneration, keeping manual tweaks where possible. If you replace toolchains, rerun the command so it captures the new paths directly from Arduino CLI.
+1. **Pick the profile and environment.** Select the profile you want to debug and check the serial port (or choose **External programmer**) and the Local Build Path setting so the generated tasks line up with your hardware.
+2. **Run “Arduino CLI: Debug”.** Choose the sketch and profile when prompted. The command writes two files under `.vscode/`:
+   - `tasks.json` gains **Arduino: Debug Build & Upload …**, which builds with debug options (`-Og -g3`) and uploads. It honours the Local Build Path setting and the profile.
+   - `launch.json` gains a Cortex-Debug entry (if that extension is installed) and a Microsoft C/C++ entry, with the OpenOCD and GDB settings taken from Arduino CLI.
 
-Tips:
-- The extension owns the debugger configuration. Each run of **Arduino CLI: Debug Sketch** parses `arduino-cli compile --show-properties` and related board metadata, so you never have to maintain debugger arguments manually.
-- The extension keeps the Arduino Logs terminal in focus during the debug build so you can see OpenOCD output.
-- Leaving the probe connected while running **Compile Sketch** or **Upload Sketch** is safe; they now use the same build path as the debug task, so the ELF selected in `launch.json` always matches the latest upload.
+   The command then starts the session: the pre-launch task builds and uploads, OpenOCD and GDB start, and execution stops at `setup()` (`thb setup`). An open serial monitor is closed first so the upload can use the port. The first run rebuilds everything with debug options, so it takes noticeably longer; if VS Code shows “Waiting for preLaunchTask …”, just wait (do not press **Debug Anyway**).
+3. **Keep configurations fresh.** Rerun **Arduino CLI: Debug** whenever you change hardware, switch profiles, or update cores and tools; it regenerates the tasks and launch settings and starts a new session.
+4. **Reuse the generated setup.** When nothing has changed, start debugging from the Run and Debug view or with **F5**.
+5. **Customise if needed.** You can edit the generated `launch.json` (for example to add commands or point to a different SVD file). Entries with the same name are replaced on the next run, so keep heavily customised configurations under a different name.
+
+Requirements and tips:
+- OpenOCD must be able to open the probe. Some cores do not ship OpenOCD and expect one on `PATH` (for example `ch32-riscv-ug:ch32rv`, which needs WCH's OpenOCD from MounRiver Studio). The command checks this before starting and tells you how to fix it: add OpenOCD to `PATH` (restart VS Code afterwards) or set `debug.server.openocd.path` in the platform's `platform.local.txt`.
+- In WSL, debugging runs inside WSL; see step 6 of the WSL guide for attaching probes with `usbipd` and the required udev rules.
+- If VS Code only reports “Unable to start debugging”, check the output of the **Arduino: Debug Build & Upload …** task in the Terminal panel; a failed upload stops the session before it starts.
+- Leaving the probe connected while running **Compile Sketch** or **Upload Sketch** is safe.
 
 ## IntelliSense and developer tooling
 
@@ -473,6 +475,8 @@ Point clangd or other tools to `<workspace>/.vscode/compile_commands.json` and t
 - `arduino-cli-wrapper.localBuildPath`: Forces `--build-path` to `.build/<profile>` inside the sketch so build artifacts stay alongside the project
 - `arduino-cli-wrapper.verbose`: Adds `--verbose` to compile/upload (mirrors the status bar toggle)
 - `arduino-cli-wrapper.compileWarnings`: Warning level passed to `arduino-cli compile` (`--warnings`, mirrors the status bar toggle)
+- `arduino-cli-wrapper.injectTimezoneMacros`: Add the `CLI_BUILD_TZ_*` macros for the host timezone to every compile and Inspector run (default: off)
+- `arduino-cli-wrapper.autoCopySketchYaml`: When Refresh View finds a sketch folder without `sketch.yaml`, copy the closest parent `sketch.yaml` into it (default: on)
 - `arduino-cli-wrapper.lint.m5gfxIncludes`: Header list treated as M5GFX family for include-order linting
 - `arduino-cli-wrapper.lint.fsIncludes`: Header list treated as filesystem-related for include-order linting
 
@@ -487,19 +491,22 @@ Point clangd or other tools to `<workspace>/.vscode/compile_commands.json` and t
 
 - VS Code 1.84.0+
 - Internet access for the first arduino-cli download (not needed when `arduino-cli-wrapper.path` is set)
+- WSL: Windows PowerShell (built into Windows) is used to reach the Windows-side daemon
 
 ## Troubleshooting
 
-- Executable not found: set a full path in `arduino-cli-wrapper.path`.
+- Executable not found: leave `arduino-cli-wrapper.path` empty to use the managed arduino-cli, or set a full path.
 - Board not detected: check cable/driver/port, and run "Arduino CLI: List Connected Boards".
+- Something behaves differently from the CLI: turn off `arduino-cli-wrapper.useDaemon` to run every operation through the CLI and compare.
 - Upload Data: ensure `data/` exists and the sketch includes `SPIFFS.h` or `LittleFS.h`.
+- Debug: see “Requirements and tips” under “Debug your sketch (advanced)”.
 
 ## Third-Party Notices
 
 - Highlight.js (core, cpp grammar, VS2015 theme) (c) 2006-2023 the highlight.js authors, BSD-3-Clause. [License](https://github.com/highlightjs/highlight.js/blob/main/LICENSE)
 - arduino-cli gRPC definitions (`proto/cc/arduino/cli/`) (c) ARDUINO SA, Apache-2.0. [Source](https://github.com/arduino/arduino-cli/tree/master/rpc)
 - `google/rpc/status.proto` (c) Google LLC, Apache-2.0.
-- @grpc/grpc-js, @grpc/proto-loader (c) gRPC authors, Apache-2.0; protobufjs (c) Daniel Wirtz, BSD-3-Clause (npm dependencies).
+- @grpc/grpc-js, @grpc/proto-loader (c) gRPC authors, Apache-2.0; protobufjs (c) Daniel Wirtz, BSD-3-Clause; yaml (c) Eemeli Aro, ISC (npm dependencies).
 
 ## Release procedure
 
