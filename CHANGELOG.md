@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+
+## 2.0.1
 - (EN) Debug now passes the SVD file to the Microsoft C/C++ configuration as well (`svdPath`), so the Peripheral Viewer extension shows peripheral registers with cppdbg too. An SVD that the core names but does not ship is reported in the log instead of being written.
 - (JA) Debug で、SVD ファイルを Microsoft C/C++ 用の構成にも渡すようにしました（`svdPath`）。cppdbg でも Peripheral Viewer 拡張機能で周辺レジスタを表示できます。コアが指定していても同梱されていない SVD は、構成に書かずにログで知らせます。
 - (EN) Fixed Debug removing every Cortex-Debug entry from `launch.json` when Cortex-Debug is not installed; only the current profile's entry is removed now. A folder shared between Windows and WSL lost the entries created on the other side.
