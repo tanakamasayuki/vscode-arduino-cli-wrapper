@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+
+## 2.0.0
 - (EN) **Overview:** the extension now downloads and manages arduino-cli itself and talks to it as a background daemon over gRPC, and its code was rebuilt as modules under `src/`. The Wokwi integration was removed. Set `arduino-cli-wrapper.path` to keep using your own arduino-cli, and turn off `arduino-cli-wrapper.useDaemon` to run every command through the CLI as before.
 - (JA) **概要:** arduino-cli を拡張機能が自動でダウンロード・管理し、バックグラウンドの daemon として gRPC で通信するようになりました。コードは `src/` 以下のモジュールとして作り直しました。Wokwi 連携は削除しました。自分の arduino-cli を使い続ける場合は `arduino-cli-wrapper.path` を設定し、従来どおりコマンドごとに CLI を実行したい場合は `arduino-cli-wrapper.useDaemon` を OFF にしてください。
 - (EN) **Managed arduino-cli:** when `arduino-cli-wrapper.path` is empty (the new default), the latest official release is downloaded on first start, verified against the published SHA-256 checksums, and updated automatically once a day (`arduino-cli-wrapper.cliAutoUpdate`, or "Arduino CLI: Update arduino-cli"). In WSL the Windows `arduino-cli.exe` is managed too and kept under `%LOCALAPPDATA%\arduino-cli-wrapper\arduino-cli\`, where it starts much faster. Data directories are unchanged, so installed cores and libraries are reused.
