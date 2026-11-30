@@ -5,7 +5,7 @@ const { getBuildPropertyValue, parseEsptoolPatternArgs, stripWrappingQuotes } = 
 
 /**
  * Dependencies from extension.js are injected as `$`:
- * functions: commandMonitor, commandSetFqbn, compileWithIntelliSense, convertPathForWindowsCli, createCancellationError, detectBuildPathForCompile, ensureCliReady, ensureLocalBuildPath, findSketchYamlEntries, formatDurationSeconds, getArduinoService, getConfig, getOutput, getSelectedProfileState, getStoredPortInfo, isDaemonUnavailableError, isNoPortSelected, parseBuildCheckJson, pathExists, pathExistsSafe, pickInoFromWorkspace, portContainsIpAddress, progressWasAborted, quoteArg, readSketchYamlInfo, rememberSelectedProfile, resolveProfileName, runArduinoCliUpdate, runCli, runWindowsCli, runWithNotificationProgress, sanitizeProfileFolderName, shouldUseWindowsSerial, showError, t, windowsDrivePathToWsl, writeTextFile
+ * functions: commandMonitor, commandSetFqbn, compileWithIntelliSense, convertPathForWindowsCli, createCancellationError, detectBuildPathForCompile, ensureCliReady, ensureLocalBuildPath, findSketchYamlEntries, formatDurationSeconds, getArduinoService, getConfig, getOutput, getSelectedProfileState, getStoredPortInfo, isDaemonUnavailableError, isNoPortSelected, parseBuildCheckJson, pathExists, pathExistsSafe, pickInoFromWorkspace, portContainsIpAddress, progressWasAborted, quoteArg, readSketchYamlInfo, rememberSelectedProfile, resolveProfileName, runArduinoCliUpdate, runCli, runWindowsCli, runWithNotificationProgress, sanitizeProfileFolderName, shouldUseWindowsSerial, showError, t, windowsDrivePathToWsl, withWindowsInstance, writeTextFile
  * values: ANSI, PROGRESS_BUSY, PROGRESS_CANCELLED, STATE_FQBN, _isWslEnv, extContext, grpcCompile, grpcUpload, monitorTerminal, notificationProgressToken, vscode
  */
 module.exports = function createSketchCommands($) {
@@ -360,6 +360,12 @@ module.exports = function createSketchCommands($) {
           windowsArgs.push('--input-dir', buildWinPath);
           windowsDisplayArgs.push('--input-dir', buildWinPath);
         }
+        // Resident Windows daemon first (paths are already converted for Windows).
+        const viaWindowsGrpc = await runUploadArgsViaGrpc(windowsArgs, { displayArgs: windowsDisplayArgs, windows: true });
+        if (viaWindowsGrpc) {
+          if (viaWindowsGrpc.code !== 0) throw new Error(`arduino-cli exited with code ${viaWindowsGrpc.code}`);
+          return;
+        }
         try {
           await $.runWindowsCli(windowsArgs, { logArgs: windowsDisplayArgs });
           return;
@@ -397,23 +403,28 @@ module.exports = function createSketchCommands($) {
    * channel like runCli (displayArgs hide secrets such as the OTA password).
    * Returns null when gRPC cannot be used, otherwise {code} (1 on failure).
    */
-  async function runUploadArgsViaGrpc(finalArgs, { displayArgs } = {}) {
+  async function runUploadArgsViaGrpc(finalArgs, { displayArgs, windows = false } = {}) {
     const parsed = $.grpcUpload.parseUploadArgs(finalArgs);
     if (!parsed.ok) return null;
     const channel = $.getOutput();
     const selector = parsed.profile ? { profile: parsed.profile, sketchPath: parsed.sketchPath } : {};
     let client;
     let entry;
+    const op = windows ? 'upload (Windows)' : 'upload';
     try {
-      const service = $.getArduinoService();
-      client = await service.getClient();
-      entry = await service.getInstance(selector);
+      if (windows) {
+        await $.withWindowsInstance((c, instance, e) => { client = c; entry = e; }, selector);
+      } else {
+        const service = $.getArduinoService();
+        client = await service.getClient();
+        entry = await service.getInstance(selector);
+      }
     } catch (err) {
-      channel.appendLine($.t('daemonFallback', { op: 'upload', msg: err && err.message ? err.message : String(err) }));
+      channel.appendLine($.t('daemonFallback', { op, msg: err && err.message ? err.message : String(err) }));
       return null;
     }
     channel.show();
-    channel.appendLine(`${$.ANSI.cyan}$ arduino-cli ${(displayArgs || finalArgs).map($.quoteArg).join(' ')} (gRPC)${$.ANSI.reset}`);
+    channel.appendLine(`${$.ANSI.cyan}$ arduino-cli ${(displayArgs || finalArgs).map($.quoteArg).join(' ')} (gRPC${windows ? ', Windows' : ''})${$.ANSI.reset}`);
     const token = $.notificationProgressToken;
     const controller = new AbortController();
     let cancelDisposable;
@@ -438,7 +449,7 @@ module.exports = function createSketchCommands($) {
     } catch (err) {
       if (controller.signal.aborted) throw $.createCancellationError();
       if ($.isDaemonUnavailableError(err) && !err.out && !err.err) {
-        channel.appendLine($.t('daemonFallback', { op: 'upload', msg: err && err.message ? err.message : String(err) }));
+        channel.appendLine($.t('daemonFallback', { op, msg: err && err.message ? err.message : String(err) }));
         return null;
       }
       channel.appendLine(`Error during Upload: ${err && err.message ? err.message : String(err)}`);

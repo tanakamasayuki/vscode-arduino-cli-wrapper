@@ -483,6 +483,7 @@ const includeLintFeature = require('./src/features/include-lint')({
   get vscode() { return vscode; },
 });
 const sketchCommandsFeature = require('./src/features/sketch-commands')({
+  withWindowsInstance: (...args) => withWindowsInstance(...args),
   commandMonitor: (...args) => commandMonitor(...args),
   commandSetFqbn: (...args) => commandSetFqbn(...args),
   compileWithIntelliSense: (...args) => compileWithIntelliSense(...args),
@@ -1226,21 +1227,27 @@ async function getWindowsArduinoService() {
   return windowsArduinoService;
 }
 
-/** Like withDefaultInstance, but on the Windows-side daemon (WSL only). */
-async function withWindowsInstance(fn) {
+/**
+ * Like withDefaultInstance, but on the Windows-side daemon (WSL only).
+ * `selector` picks a profile instance ({profile, sketchPath} with a Windows path);
+ * `fn` receives (client, instance, entry).
+ */
+async function withWindowsInstance(fn, selector = {}) {
   const service = await getWindowsArduinoService();
   let client;
-  let instance;
+  let entry;
   try {
     client = await service.getClient();
-    ({ instance } = await service.getInstance());
+    if (!selector || !selector.profile) entry = await service.getInstance();
   } catch (err) {
     // Do not retry the slow start-up on every call; the CLI path is used meanwhile.
     windowsServiceRetryAt = Date.now() + WINDOWS_SERVICE_RETRY_MS;
     service.stop().catch(() => { });
     throw err;
   }
-  return fn(client, instance);
+  // Profile init errors (e.g. a missing platform) are not daemon failures.
+  if (!entry) entry = await service.getInstance(selector);
+  return fn(client, entry.instance, entry);
 }
 
 /**

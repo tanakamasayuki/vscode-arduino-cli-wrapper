@@ -83,3 +83,28 @@ test('runUploadArgsViaGrpc reports failures and falls back only when the daemon 
   context.getArduinoService = () => ({ getClient: async () => { throw new Error('spawn ENOENT'); } });
   assert.equal(await context.runUploadArgsViaGrpc(['upload', '-b', 'a:b:c', '/s']), null);
 });
+
+test('runUploadArgsViaGrpc uses the Windows daemon for Windows COM ports from WSL', async () => {
+  const { context, lines } = loadExtension();
+  const requests = [];
+  const selectors = [];
+  context.getArduinoService = () => { throw new Error('native daemon must not be used'); };
+  context.withWindowsInstance = async (fn, selector) => {
+    selectors.push({ ...selector });
+    const client = {
+      unary: async () => ({ ports: [{ port: { address: 'COM5', protocol: 'serial', label: 'COM5' } }] }),
+      serverStream: async (method, req) => { requests.push([method, JSON.parse(JSON.stringify(req))]); return []; }
+    };
+    return fn(client, { id: 9 }, { instance: { id: 9 }, errors: [], profile: { fqbn: 'a:b:c' } });
+  };
+  const winSketch = '\\\\wsl.localhost\\Ubuntu\\home\\u\\s';
+  const res = await context.runUploadArgsViaGrpc(['upload', winSketch, '--profile', 'p', '-p', 'COM5', '--input-dir', 'C:\\b'], { windows: true });
+  assert.equal(res.code, 0);
+  assert.deepEqual(selectors, [{ profile: 'p', sketchPath: winSketch }]);
+  assert.equal(requests[0][1].sketchPath, winSketch);
+  assert.equal(requests[0][1].port.address, 'COM5');
+  assert.ok(lines.some(l => String(l).includes('(gRPC, Windows)')));
+  context.withWindowsInstance = async () => { throw new Error('relay failed'); };
+  assert.equal(await context.runUploadArgsViaGrpc(['upload', winSketch, '-b', 'a:b:c', '-p', 'COM5'], { windows: true }), null);
+  assert.ok(lines.some(l => String(l).includes('upload (Windows)')));
+});
