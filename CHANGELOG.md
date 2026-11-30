@@ -1,6 +1,10 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Fixed every later command being refused with "Another command is running" after cancelling one that was waiting on a step that ignores cancellation (daemon start-up or instance initialization). A cancelled command now releases the lock within 2 seconds.
+- (JA) キャンセルに対応していない待ち（daemon の起動やインスタンスの初期化）の途中でコマンドをキャンセルすると、以降のコマンドがすべて「別のコマンドが実行中です」で実行できなくなる不具合を修正しました。キャンセル後は 2 秒以内にロックを解除します。
+- (EN) Uploads over the daemon now print the command line first and show download progress while the profile is being prepared. The first upload through the Windows daemon from WSL can install the profile's platform and tools on the Windows side, which previously looked like a hang.
+- (JA) daemon 経由の書き込みで、コマンド行を先に表示し、プロファイルの準備中はダウンロードの進捗を出力するようにしました。WSL から Windows daemon で初めて書き込むときは Windows 側にプロファイルのコアやツールをインストールすることがあり、これまでは止まっているように見えていました。
 - (EN) Fixed Embed Assets messages and two Arduino CLI view tooltips showing raw keys (for example `embedAssetsNoAssets`) instead of text. A test now checks that every message key used in the code is defined.
 - (JA) Embed Assets のメッセージと Arduino CLI ビューのツールチップ 2 件で、文言ではなくキー名（`embedAssetsNoAssets` など）が表示されていた不具合を修正しました。コードで使っているメッセージのキーがすべて定義済みかをテストで確認するようにしました。
 - (EN) Fixed the Source Backup source failing to compile with clang ("an attribute list cannot appear here"): `alignas` is now emitted before the GNU `__attribute__` lists.

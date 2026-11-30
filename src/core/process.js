@@ -231,6 +231,9 @@ module.exports = function createProcess($) {
     });
   }
 
+  /** How long a cancelled task may keep running before the busy flag is released. */
+  const CANCEL_GRACE_MS = 2000;
+
   async function runWithNotificationProgress(options, task) {
     if ($.notificationProgressActive) {
       $.vscode.window.showWarningMessage($.t('progressBusyWarn'));
@@ -243,16 +246,32 @@ module.exports = function createProcess($) {
         $.notificationProgressToken = token;
         let cancelled = token?.isCancellationRequested === true;
         let disposable;
+        // Settles shortly after cancellation so a step that ignores the token
+        // (daemon start, instance init, ...) cannot keep the busy flag forever.
+        let releaseOnCancel;
+        const cancelGrace = new Promise((resolve) => { releaseOnCancel = resolve; });
+        let graceTimer;
+        const onCancel = () => {
+          cancelled = true;
+          if (!graceTimer) {
+            graceTimer = setTimeout(() => releaseOnCancel($.PROGRESS_CANCELLED), CANCEL_GRACE_MS);
+          }
+        };
         if (token && typeof token.onCancellationRequested === 'function') {
-          disposable = token.onCancellationRequested(() => { cancelled = true; });
+          disposable = token.onCancellationRequested(onCancel);
         }
+        if (cancelled) onCancel();
         try {
-          const result = await task(progress, token);
+          const running = Promise.resolve().then(() => task(progress, token));
+          // A task left running after cancellation must not surface as an unhandled rejection.
+          running.catch(() => { });
+          const result = await Promise.race([running, cancelGrace]);
           return cancelled ? $.PROGRESS_CANCELLED : result;
         } catch (err) {
           if (cancelled || isCancellationError(err)) return $.PROGRESS_CANCELLED;
           throw err;
         } finally {
+          if (graceTimer) clearTimeout(graceTimer);
           if (disposable && typeof disposable.dispose === 'function') {
             try { disposable.dispose(); } catch (_) { /* ignore */ }
           }

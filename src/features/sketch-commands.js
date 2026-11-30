@@ -6,7 +6,7 @@ const { getBuildPropertyValue, parseEsptoolPatternArgs, stripWrappingQuotes } = 
 /**
  * Dependencies from extension.js are injected as `$`:
  * functions: commandMonitor, commandSetFqbn, compileWithIntelliSense, convertPathForWindowsCli, createCancellationError, detectBuildPathForCompile, ensureCliReady, ensureLocalBuildPath, findSketchYamlEntries, formatDurationSeconds, getArduinoService, getConfig, getOutput, getSelectedProfileState, getStoredPortInfo, isDaemonUnavailableError, isNoPortSelected, parseBuildCheckJson, pathExists, pathExistsSafe, pickInoFromWorkspace, portContainsIpAddress, progressWasAborted, quoteArg, readSketchYamlInfo, rememberSelectedProfile, resolveProfileName, runArduinoCliUpdate, runCli, runWindowsCli, runWithNotificationProgress, sanitizeProfileFolderName, shouldUseWindowsSerial, showError, t, windowsDrivePathToWsl, withWindowsInstance, writeTextFile
- * values: ANSI, PROGRESS_BUSY, PROGRESS_CANCELLED, STATE_FQBN, _isWslEnv, extContext, grpcCompile, grpcUpload, monitorTerminal, notificationProgressToken, vscode
+ * values: ANSI, PROGRESS_BUSY, PROGRESS_CANCELLED, STATE_FQBN, _isWslEnv, extContext, grpcCompile, grpcProgress, grpcUpload, monitorTerminal, notificationProgressToken, vscode
  */
 module.exports = function createSketchCommands($) {
   function hasUploadPasswordField(args) {
@@ -411,20 +411,27 @@ module.exports = function createSketchCommands($) {
     let client;
     let entry;
     const op = windows ? 'upload (Windows)' : 'upload';
+    // Show the command first: initializing a profile instance can download
+    // platforms/tools (e.g. the first upload through the Windows daemon).
+    channel.show();
+    channel.appendLine(`${$.ANSI.cyan}$ arduino-cli ${(displayArgs || finalArgs).map($.quoteArg).join(' ')} (gRPC${windows ? ', Windows' : ''})${$.ANSI.reset}`);
+    const progressState = {};
+    const onProgress = (p) => {
+      const line = $.grpcProgress.formatDownloadProgress(p && p.downloadProgress, progressState) || $.grpcProgress.formatTaskProgress(p && p.taskProgress);
+      if (line) channel.appendLine(line);
+    };
     try {
       if (windows) {
-        await $.withWindowsInstance((c, instance, e) => { client = c; entry = e; }, selector);
+        await $.withWindowsInstance((c, instance, e) => { client = c; entry = e; }, selector, { onProgress });
       } else {
         const service = $.getArduinoService();
         client = await service.getClient();
-        entry = await service.getInstance(selector);
+        entry = await service.getInstance(selector, { onProgress });
       }
     } catch (err) {
       channel.appendLine($.t('daemonFallback', { op, msg: err && err.message ? err.message : String(err) }));
       return null;
     }
-    channel.show();
-    channel.appendLine(`${$.ANSI.cyan}$ arduino-cli ${(displayArgs || finalArgs).map($.quoteArg).join(' ')} (gRPC${windows ? ', Windows' : ''})${$.ANSI.reset}`);
     const token = $.notificationProgressToken;
     const controller = new AbortController();
     let cancelDisposable;

@@ -89,8 +89,10 @@ test('runUploadArgsViaGrpc uses the Windows daemon for Windows COM ports from WS
   const requests = [];
   const selectors = [];
   context.getArduinoService = () => { throw new Error('native daemon must not be used'); };
-  context.withWindowsInstance = async (fn, selector) => {
+  context.withWindowsInstance = async (fn, selector, options) => {
     selectors.push({ ...selector });
+    // Profile init on the Windows side may download tools; progress must be visible.
+    options.onProgress({ taskProgress: { name: 'Installing esp32:riscv32-esp-elf-gdb@17.1', message: '' } });
     const client = {
       unary: async () => ({ ports: [{ port: { address: 'COM5', protocol: 'serial', label: 'COM5' } }] }),
       serverStream: async (method, req) => { requests.push([method, JSON.parse(JSON.stringify(req))]); return []; }
@@ -103,7 +105,9 @@ test('runUploadArgsViaGrpc uses the Windows daemon for Windows COM ports from WS
   assert.deepEqual(selectors, [{ profile: 'p', sketchPath: winSketch }]);
   assert.equal(requests[0][1].sketchPath, winSketch);
   assert.equal(requests[0][1].port.address, 'COM5');
-  assert.ok(lines.some(l => String(l).includes('(gRPC, Windows)')));
+  const headerIndex = lines.findIndex(l => String(l).includes('(gRPC, Windows)'));
+  const progressIndex = lines.findIndex(l => String(l).includes('Installing esp32:riscv32-esp-elf-gdb'));
+  assert.ok(headerIndex >= 0 && progressIndex > headerIndex, 'command line is shown before init progress');
   context.withWindowsInstance = async () => { throw new Error('relay failed'); };
   assert.equal(await context.runUploadArgsViaGrpc(['upload', winSketch, '-b', 'a:b:c', '-p', 'COM5'], { windows: true }), null);
   assert.ok(lines.some(l => String(l).includes('upload (Windows)')));

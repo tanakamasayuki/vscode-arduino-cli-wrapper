@@ -483,6 +483,7 @@ const includeLintFeature = require('./src/features/include-lint')({
   get vscode() { return vscode; },
 });
 const sketchCommandsFeature = require('./src/features/sketch-commands')({
+  get grpcProgress() { return grpcProgress; },
   withWindowsInstance: (...args) => withWindowsInstance(...args),
   commandMonitor: (...args) => commandMonitor(...args),
   commandSetFqbn: (...args) => commandSetFqbn(...args),
@@ -1230,9 +1231,9 @@ async function getWindowsArduinoService() {
 /**
  * Like withDefaultInstance, but on the Windows-side daemon (WSL only).
  * `selector` picks a profile instance ({profile, sketchPath} with a Windows path);
- * `fn` receives (client, instance, entry).
+ * `fn` receives (client, instance, entry); `onProgress` reports profile init downloads.
  */
-async function withWindowsInstance(fn, selector = {}) {
+async function withWindowsInstance(fn, selector = {}, { onProgress } = {}) {
   const service = await getWindowsArduinoService();
   let client;
   let entry;
@@ -1246,7 +1247,7 @@ async function withWindowsInstance(fn, selector = {}) {
     throw err;
   }
   // Profile init errors (e.g. a missing platform) are not daemon failures.
-  if (!entry) entry = await service.getInstance(selector);
+  if (!entry) entry = await service.getInstance(selector, { onProgress });
   return fn(client, entry.instance, entry);
 }
 
