@@ -94,6 +94,7 @@ module.exports = function createExamples($) {
             if (!inoPath) return;
             const dest = await copyExampleToProject(inoPath);
             if (dest) {
+              await refreshAfterCopy();
               $.vscode.window.setStatusBarMessage(`Copied to: ${dest}`, 2000);
               panel.webview.postMessage({ type: 'copied', dest });
             }
@@ -410,6 +411,16 @@ module.exports = function createExamples($) {
     return destDir;
   }
 
+  /**
+   * Show the copied example in this extension's view and the Explorer. The view is
+   * not file-watched, and the Explorer can miss changes on WSL `/mnt/<drive>` folders.
+   */
+  async function refreshAfterCopy() {
+    for (const command of ['arduino-cli.refreshView', 'workbench.files.action.refreshFilesExplorer']) {
+      try { await $.vscode.commands.executeCommand(command); } catch (_) { /* command unavailable */ }
+    }
+  }
+
   async function copyDirectoryRecursive(src, dst) {
     await $.ensureDir(dst);
     const entries = await $.vscode.workspace.fs.readDirectory(src);
@@ -471,6 +482,7 @@ module.exports = function createExamples($) {
     findFilesWithExtension,
     detectLibraryRootsFromCompileCommands,
     copyExampleToProject,
+    refreshAfterCopy,
     copyDirectoryRecursive,
     gatherExampleSiblingFiles
   };
