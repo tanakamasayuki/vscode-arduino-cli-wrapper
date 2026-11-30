@@ -145,11 +145,18 @@ module.exports = function createMonitor($) {
     // other cases (Windows COM ports from WSL, discovered protocols) run the CLI.
     // Windows COM ports from WSL use the Windows-side daemon through the relay.
     const grpcProtocol = (!$.portContainsIpAddress(port) && !port.includes('://')) ? 'serial' : '';
-    const withInstance = useWindowsCli ? $.withWindowsInstance : $.withDefaultInstance;
+    const withInstance = useWindowsCli ? $.withWindowsInstance : withMonitorInstance;
     entry.promise = (async () => {
       if (grpcProtocol) {
         try {
-          const response = await withInstance((client, instance) => client.unary('enumerateMonitorPortSettings', { instance, portProtocol: grpcProtocol, fqbn }));
+          const enumerate = (boardFqbn) => withInstance((client, instance) => client.unary('enumerateMonitorPortSettings', { instance, portProtocol: grpcProtocol, fqbn: boardFqbn }));
+          let response;
+          try {
+            response = await enumerate(fqbn);
+          } catch (err) {
+            if (!fqbn || !isUnknownFqbnError(err)) throw err;
+            response = await enumerate('');
+          }
           const settings = $.grpcConvert.monitorSettingsFromGrpc(response);
           if (settings.length) {
             entry.value = settings;
@@ -370,6 +377,29 @@ module.exports = function createMonitor($) {
   }
 
   /**
+   * Run `fn(client, instance)` on the instance matching the selected profile, so a
+   * platform installed only for the profile resolves the FQBN (like `monitor --profile`).
+   * Falls back to the default instance without a profile or when profile init fails.
+   */
+  async function withMonitorInstance(fn) {
+    const service = $.getArduinoService();
+    const client = await service.getClient();
+    let entry = null;
+    const { sketchDir, profile } = $.getSelectedProfileState() || {};
+    if (sketchDir && profile) {
+      try { entry = await service.getInstance({ profile, sketchPath: sketchDir }); } catch (_) { entry = null; }
+    }
+    if (!entry) entry = await service.getInstance();
+    return fn(client, entry.instance);
+  }
+
+  /** Errors meaning the FQBN's platform is unknown to the instance used for the monitor. */
+  function isUnknownFqbnError(err) {
+    const msg = String((err && (err.details || err.message)) || err || '');
+    return /Unknown FQBN|platform .* is not installed/i.test(msg);
+  }
+
+  /**
    * Open the serial monitor as a pseudoterminal backed by the gRPC Monitor stream.
    * Returns false (so the CLI monitor is used) when the daemon or the port
    * protocol cannot be determined; port errors are shown in the terminal itself.
@@ -384,9 +414,7 @@ module.exports = function createMonitor($) {
         // Windows COM port from WSL: Windows-side daemon through the relay.
         await $.withWindowsInstance((c, instance) => { client = c; entry = { instance }; });
       } else {
-        const service = $.getArduinoService();
-        client = await service.getClient();
-        entry = await service.getInstance();
+        await withMonitorInstance((c, instance) => { client = c; entry = { instance }; });
       }
       try { fqbn = await $.resolveMonitorFqbn(); } catch (_) { fqbn = ''; }
       let detected = null;
@@ -406,17 +434,41 @@ module.exports = function createMonitor($) {
     const closeEmitter = new $.vscode.EventEmitter();
     const write = (text) => writeEmitter.fire(text);
     const decoder = new TextDecoder('utf-8');
-    const session = new $.grpcMonitor.MonitorSession({ client, instance: entry.instance, port: monitorPort, fqbn, settings });
+    let session = null;
+    const createSession = (sessionFqbn) => {
+      const created = new $.grpcMonitor.MonitorSession({ client, instance: entry.instance, port: monitorPort, fqbn: sessionFqbn, settings });
+      let opened = false;
+      created.on('open', () => { opened = true; });
+      created.on('data', (buf) => write($.grpcMonitor.toTerminalText(decoder.decode(buf, { stream: true }))));
+      created.on('error', (message) => write(`\r\n${$.ANSI.red}${message}${$.ANSI.reset}\r\n`));
+      created.on('close', () => {
+        if (activeMonitorSession === created) activeMonitorSession = null;
+        // A failed open reports its own error (and may be retried), so only announce real closes.
+        if (opened) write(`\r\n${$.ANSI.dim}${$.t('monitorClosed')}${$.ANSI.reset}\r\n`);
+      });
+      return created;
+    };
+    const openSession = (sessionFqbn) => {
+      session = createSession(sessionFqbn);
+      const current = session;
+      current.open().then(
+        () => { if (session === current) activeMonitorSession = current; },
+        (err) => {
+          if (session !== current) return;
+          if (sessionFqbn && isUnknownFqbnError(err)) {
+            // The board's platform is unknown to this instance: open without board defaults.
+            write(`${$.ANSI.dim}${$.t('monitorRetryWithoutFqbn', { fqbn: sessionFqbn })}${$.ANSI.reset}\r\n`);
+            openSession('');
+            return;
+          }
+          write(`${$.ANSI.red}${$.t('monitorOpenFailed', { msg: err && err.message ? err.message : String(err) })}${$.ANSI.reset}\r\n`);
+        }
+      );
+    };
     const editor = $.grpcMonitor.createLineEditor({
       echo: write,
-      send: (line) => session.send(line),
-      interrupt: () => { session.close(); closeEmitter.fire(); }
-    });
-    session.on('data', (buf) => write($.grpcMonitor.toTerminalText(decoder.decode(buf, { stream: true }))));
-    session.on('error', (message) => write(`\r\n${$.ANSI.red}${message}${$.ANSI.reset}\r\n`));
-    session.on('close', () => {
-      if (activeMonitorSession === session) activeMonitorSession = null;
-      write(`\r\n${$.ANSI.dim}${$.t('monitorClosed')}${$.ANSI.reset}\r\n`);
+      send: (line) => { if (session) session.send(line); },
+      interrupt: () => { if (session) session.close(); closeEmitter.fire(); }
     });
     const pty = {
       onDidWrite: writeEmitter.event,
@@ -424,12 +476,13 @@ module.exports = function createMonitor($) {
       open: () => {
         const config = Object.entries(settings).map(([k, v]) => `${k}=${v}`).join(', ');
         write(`${$.ANSI.dim}${$.t('monitorConnecting', { port: monitorPort.address, config })}${$.ANSI.reset}\r\n`);
-        session.open().then(
-          () => { activeMonitorSession = session; },
-          (err) => write(`${$.ANSI.red}${$.t('monitorOpenFailed', { msg: err && err.message ? err.message : String(err) })}${$.ANSI.reset}\r\n`)
-        );
+        openSession(fqbn);
       },
-      close: () => { session.close(); if (activeMonitorSession === session) activeMonitorSession = null; },
+      close: () => {
+        if (!session) return;
+        session.close();
+        if (activeMonitorSession === session) activeMonitorSession = null;
+      },
       handleInput: (data) => editor.handle(data)
     };
     $.monitorTerminal = $.vscode.window.createTerminal({ name: `${$.OUTPUT_NAME} Monitor`, pty });

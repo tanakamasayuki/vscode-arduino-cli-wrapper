@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Fixed the serial monitor failing with "Unknown FQBN: platform ... is not installed" when the board's platform is installed only for the selected sketch.yaml profile. The monitor and its settings list now use the profile's instance (like `arduino-cli monitor --profile`), and reopen without board-specific settings if the platform is still unknown.
+- (JA) ボードのプラットフォームが sketch.yaml のプロファイル用にだけインストールされている場合、シリアルモニターが「Unknown FQBN: platform ... is not installed」で開けなかった不具合を修正しました。モニターと設定一覧の取得は選択中プロファイルのインスタンスを使い（`arduino-cli monitor --profile` と同じ）、それでも見つからない場合はボード固有の設定なしで開き直します。
 - (EN) Fixed every later command being refused with "Another command is running" after cancelling one that was waiting on a step that ignores cancellation (daemon start-up or instance initialization). A cancelled command now releases the lock within 2 seconds.
 - (JA) キャンセルに対応していない待ち（daemon の起動やインスタンスの初期化）の途中でコマンドをキャンセルすると、以降のコマンドがすべて「別のコマンドが実行中です」で実行できなくなる不具合を修正しました。キャンセル後は 2 秒以内にロックを解除します。
 - (EN) Uploads over the daemon now print the command line first and show download progress while the profile is being prepared. The first upload through the Windows daemon from WSL can install the profile's platform and tools on the Windows side, which previously looked like a hang.

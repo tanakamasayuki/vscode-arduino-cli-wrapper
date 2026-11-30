@@ -140,7 +140,7 @@ test('describeMonitorSettings uses gRPC EnumerateMonitorPortSettings for serial 
     }
   };
   context.getConfig = () => ({ exe: 'arduino-cli', extra: [] });
-  context.withDefaultInstance = async (fn) => fn(fakeClient, { id: 7 });
+  context.getArduinoService = () => ({ getClient: async () => fakeClient, getInstance: async () => ({ instance: { id: 7 }, errors: [], profile: null }) });
   context.runCliForJson = async () => { throw new Error('CLI must not be used'); };
   const settings = await context.describeMonitorSettings();
   assert.deepEqual(settings.map(s => `${s.id}=${s.defaultValue}`), ['baudrate=9600', 'dtr=off']);
