@@ -15,3 +15,26 @@ test('English and Japanese messages use the same placeholders', () => {
   const mismatched = Object.keys(MSG.en).filter(k => k in MSG.ja && placeholders(MSG.en[k]) !== placeholders(MSG.ja[k]));
   assert.deepEqual(mismatched, []);
 });
+
+test('every t() key used in the code has a message', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const files = ['extension.js'];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(rel);
+      else if (entry.name.endsWith('.js')) files.push(rel);
+    }
+  };
+  walk('src');
+  const missing = new Set();
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    for (const m of text.matchAll(/\bt\(\s*['"]([A-Za-z0-9_.]+)['"]/g)) {
+      if (!(m[1] in MSG.en)) missing.add(`${m[1]} (${file})`);
+    }
+  }
+  assert.deepEqual([...missing], []);
+});

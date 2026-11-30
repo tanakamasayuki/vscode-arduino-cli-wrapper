@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Fixed Embed Assets messages and two Arduino CLI view tooltips showing raw keys (for example `embedAssetsNoAssets`) instead of text. A test now checks that every message key used in the code is defined.
+- (JA) Embed Assets のメッセージと Arduino CLI ビューのツールチップ 2 件で、文言ではなくキー名（`embedAssetsNoAssets` など）が表示されていた不具合を修正しました。コードで使っているメッセージのキーがすべて定義済みかをテストで確認するようにしました。
 - (EN) Fixed the Source Backup source failing to compile with clang ("an attribute list cannot appear here"): `alignas` is now emitted before the GNU `__attribute__` lists.
 - (JA) Source Backup が生成するソースが clang でコンパイルエラー（"an attribute list cannot appear here"）になる不具合を修正しました。`alignas` を GNU の `__attribute__` より前に出力します。
 - (EN) In WSL, port listing, monitor settings, the serial monitor and uploads for Windows COM ports now use a resident Windows-side arduino-cli daemon, reached through a PowerShell relay because WSL cannot connect to the Windows daemon directly. Listing Windows ports took about 12 seconds per call with `arduino-cli.exe`; after the daemon has started (in the background when the workspace opens) it takes milliseconds. Uploads to Windows COM ports also go through this daemon, skipping the CLI start-up each time (Upload Data still runs `arduino-cli.exe`). When the Windows daemon cannot be used, `arduino-cli.exe` is run as before (retried after 5 minutes).
