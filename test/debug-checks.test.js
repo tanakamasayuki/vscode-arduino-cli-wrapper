@@ -30,3 +30,10 @@ test('on Windows, tool paths reported without ".exe" resolve to the .exe file', 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('cppdbg connects with a longer GDB remote timeout (OpenOCD answers slowly on ESP32)', () => {
+  const debug = createDebug({});
+  assert.deepEqual(debug.withRemoteTimeout([{ text: 'thb setup' }]), [{ text: 'set remotetimeout 30' }, { text: 'thb setup' }]);
+  assert.deepEqual(debug.withRemoteTimeout([{ text: 'set remotetimeout 5' }]), [{ text: 'set remotetimeout 5' }]);
+  assert.deepEqual(debug.withRemoteTimeout(undefined), [{ text: 'set remotetimeout 30' }]);
+});

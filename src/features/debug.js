@@ -9,6 +9,18 @@ const path = require('path');
  */
 const debugConfig = require('../cli/debug-config');
 
+/** GDB remote timeout for the first packets after connecting to OpenOCD. */
+const GDB_REMOTE_TIMEOUT_SECONDS = 30;
+
+/** Prepend `set remotetimeout` to cppdbg setupCommands unless one is already given. */
+function withRemoteTimeout(commands) {
+  const list = Array.isArray(commands) ? commands.slice() : [];
+  if (!list.some((entry) => /^set\s+remotetimeout\b/i.test(String((entry && entry.text) || '').trim()))) {
+    list.unshift({ text: `set remotetimeout ${GDB_REMOTE_TIMEOUT_SECONDS}` });
+  }
+  return list;
+}
+
 module.exports = function createDebug($) {
   async function ensureDebugBuildPath(sketchDir, profileName, fqbn) {
     if (!sketchDir) return '';
@@ -891,7 +903,11 @@ module.exports = function createDebug($) {
         cppdbgCommands.push({ text: 'thb setup' });
       }
       const hasBreakpointCommand = cppdbgCommands.some((entry) => isBreakpointCommand(entry && entry.text));
-      cppdbgConfig.setupCommands = cppdbgCommands;
+      // setupCommands run before "-target-select remote". OpenOCD answers the first
+      // packets only after halting the cores (and, on ESP32, loading its flasher stub),
+      // which can exceed GDB's 2 s default and desynchronize the replies
+      // ("Remote replied unexpectedly to 'vMustReplyEmpty'").
+      cppdbgConfig.setupCommands = withRemoteTimeout(cppdbgCommands);
       cppdbgConfig.launchCompleteCommand = hasBreakpointCommand ? 'exec-continue' : 'None';
 
       const hasCortex = !!$.vscode.extensions.getExtension('marus25.cortex-debug');
@@ -942,6 +958,7 @@ module.exports = function createDebug($) {
     resolveOpenOcdExecutable,
     isExecutableAvailable,
     resolveExecutablePath,
+    withRemoteTimeout,
     resolveGdbExecutable,
     normalizeCortexDebugValue,
     setNestedCortexValue,
