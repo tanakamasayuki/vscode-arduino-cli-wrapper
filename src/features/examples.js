@@ -5,7 +5,7 @@ const cp = require('child_process');
 
 /**
  * Dependencies from extension.js are injected as `$`:
- * functions: createCancellationError, detectSketchDirForStatus, ensureCliReady, ensureDir, ensureLocalBuildPath, getConfig, pathExists, pickInoFromWorkspace, readSketchYamlInfo, readTextFile, resolveCompileCommandsOutput, runCompileArgsViaGrpc, showError, trackChildCancellation
+ * functions: t, createCancellationError, detectSketchDirForStatus, ensureCliReady, ensureDir, ensureLocalBuildPath, getConfig, pathExists, pickInoFromWorkspace, readSketchYamlInfo, readTextFile, resolveCompileCommandsOutput, runCompileArgsViaGrpc, showError, trackChildCancellation
  * values: BUILD_DIR_NAME, STATE_FQBN, extContext, sketchTool, vscode
  */
 module.exports = function createExamples($) {
@@ -95,7 +95,7 @@ module.exports = function createExamples($) {
             const dest = await copyExampleToProject(inoPath);
             if (dest) {
               await refreshAfterCopy();
-              $.vscode.window.setStatusBarMessage(`Copied to: ${dest}`, 2000);
+              $.vscode.window.setStatusBarMessage($.t('examplesCopiedTo', { dest }), 2000);
               panel.webview.postMessage({ type: 'copied', dest });
             }
             break;
@@ -362,7 +362,7 @@ module.exports = function createExamples($) {
 
   async function copyExampleToProject(inoPath) {
     const folders = $.vscode.workspace.workspaceFolders || [];
-    if (folders.length === 0) { $.vscode.window.showWarningMessage('No workspace folder open.'); return ''; }
+    if (folders.length === 0) { $.vscode.window.showWarningMessage($.t('noWorkspaceFolder')); return ''; }
     const projectRoot = folders[0].uri.fsPath;
     const examplesDest = path.join(projectRoot, 'examples');
     const srcDir = path.dirname(inoPath);

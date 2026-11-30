@@ -38,3 +38,26 @@ test('every t() key used in the code has a message', () => {
   }
   assert.deepEqual([...missing], []);
 });
+
+test('user-facing notifications do not use hard-coded strings', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const files = ['extension.js'];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(rel);
+      else if (entry.name.endsWith('.js')) files.push(rel);
+    }
+  };
+  walk('src');
+  const offenders = [];
+  for (const file of files) {
+    const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n');
+    lines.forEach((line, i) => {
+      if (/\b(?:show(?:Error|Warning|Information)Message|setStatusBarMessage)\(\s*['"`]/.test(line)) offenders.push(`${file}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(offenders, [], 'use t() with messages in src/i18n/messages.js');
+});

@@ -253,6 +253,7 @@ const buildCheckFeature = require('./src/features/build-check')({
   get vscode() { return vscode; },
 });
 const examplesFeature = require('./src/features/examples')({
+  t: (...args) => t(...args),
   createCancellationError: (...args) => createCancellationError(...args),
   detectSketchDirForStatus: (...args) => detectSketchDirForStatus(...args),
   ensureCliReady: (...args) => ensureCliReady(...args),

@@ -111,8 +111,9 @@ module.exports = function createProcess($) {
         : $.vscode.ConfigurationTarget.Global;
       await $.vscode.workspace.getConfiguration().update('arduino-cli-wrapper.path', newExe, target);
       // Offer to rerun
-      const retry = await $.vscode.window.showInformationMessage('arduino-cli-wrapper.path updated. Retry the command?', 'Yes', 'No');
-      if (retry === 'Yes') {
+      const yes = $.t('cliRetryYes');
+      const retry = await $.vscode.window.showInformationMessage($.t('cliPathUpdatedRetry'), yes, $.t('cliRetryNo'));
+      if (retry === yes) {
         try {
           await runCli(args, { ...opts, _retried: true });
         } catch (_) { }

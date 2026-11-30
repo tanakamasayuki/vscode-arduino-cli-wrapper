@@ -54,7 +54,13 @@ module.exports = function createUploadData($) {
     const dataDirUri = $.vscode.Uri.file(path.join(sketchDir, 'data'));
     const dataExists = await $.pathExists(dataDirUri);
     if (!dataExists) {
-      $.vscode.window.showErrorMessage('data folder not found in sketch directory.');
+      const create = $.t('uploadDataCreateFolder');
+      const choice = await $.vscode.window.showWarningMessage($.t('uploadDataNoDataFolder', { path: dataDirUri.fsPath }), create);
+      if (choice === create) {
+        await $.vscode.workspace.fs.createDirectory(dataDirUri);
+        try { await $.vscode.commands.executeCommand('workbench.files.action.refreshFilesExplorer'); } catch (_) { /* optional */ }
+        $.vscode.window.showInformationMessage($.t('uploadDataFolderCreated', { path: dataDirUri.fsPath }));
+      }
       return;
     }
 
@@ -77,7 +83,7 @@ module.exports = function createUploadData($) {
       } catch { }
     }
     if (!fsType) {
-      $.vscode.window.showErrorMessage('Could not detect filesystem: include SPIFFS.h or LittleFS.h in the sketch.');
+      $.vscode.window.showErrorMessage($.t('uploadDataNoFsType'));
       return;
     }
 
@@ -160,7 +166,7 @@ module.exports = function createUploadData($) {
 
       const buildPath = props['build.path'] || '';
       if (!buildPath) {
-        $.vscode.window.showErrorMessage('build.path not found in show-properties output.');
+        $.vscode.window.showErrorMessage($.t('uploadDataNoBuildPath'));
         return;
       }
       const partPath = path.join(buildPath, 'partitions.csv');
@@ -183,7 +189,7 @@ module.exports = function createUploadData($) {
         return;
       }
       if (!offset || !size) {
-        $.vscode.window.showErrorMessage('SPIFFS partition not found in partitions.csv');
+        $.vscode.window.showErrorMessage($.t('uploadDataNoPartition'));
         return;
       }
 
@@ -197,12 +203,12 @@ module.exports = function createUploadData($) {
         toolName = 'mklittlefs';
       }
       if (!toolBase) {
-        $.vscode.window.showErrorMessage(`Tool path not found for ${fsType} (runtime.tools.*.path)`);
+        $.vscode.window.showErrorMessage($.t('uploadDataNoToolPath', { fsType }));
         return;
       }
       const fsExe = await resolveExecutable(toolBase, toolName);
       if (!fsExe) {
-        $.vscode.window.showErrorMessage(`Executable not found: ${toolName} under ${toolBase}`);
+        $.vscode.window.showErrorMessage($.t('uploadDataExeNotFound', { exe: toolName, dir: toolBase }));
         return;
       }
 
@@ -268,7 +274,7 @@ module.exports = function createUploadData($) {
         ? (windowsProps && windowsProps['runtime.tools.esptool_py.path']) || ''
         : (props['runtime.tools.esptool_py.path'] || '');
       if (!esptoolBase) {
-        $.vscode.window.showErrorMessage('esptool path not found (runtime.tools.esptool_py.path)');
+        $.vscode.window.showErrorMessage($.t('uploadDataNoEsptoolPath'));
         return;
       }
       let resolvedEsptoolBase = esptoolBase;
@@ -277,7 +283,7 @@ module.exports = function createUploadData($) {
       }
       const esptoolExe = await resolveExecutable(resolvedEsptoolBase, 'esptool');
       if (!esptoolExe) {
-        $.vscode.window.showErrorMessage(`Executable not found: esptool under ${esptoolBase}`);
+        $.vscode.window.showErrorMessage($.t('uploadDataExeNotFound', { exe: 'esptool', dir: esptoolBase }));
         return;
       }
       const speed = (useWindowsEsptool && windowsProps && windowsProps['upload.speed'])
@@ -308,7 +314,7 @@ module.exports = function createUploadData($) {
         } else {
           await runExternal(esptoolExe, ['-p', port, '-b', String(speed), 'write-flash', offset, outBin], { cwd: sketchDir });
         }
-        $.vscode.window.showInformationMessage(`Uploaded ${fsType} image to ${portDisplay} at ${offset}`);
+        $.vscode.window.showInformationMessage($.t('uploadDataDone', { fsType, port: portDisplay, offset }));
         if (reopenMonitorAfter) {
           await new Promise((res) => setTimeout(res, 1500));
           await $.commandMonitor();

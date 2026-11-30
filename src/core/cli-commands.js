@@ -115,9 +115,11 @@ module.exports = function createCliCommands($) {
       const isWin = (process.platform === 'win32');
       const msiUrl = 'https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_Windows_64bit.msi';
       if (latest) channel.appendLine(`Latest release on GitHub: ${latest}`);
+      const openMsi = $.t('cliOpenMsi');
+      const openReleasePage = $.t('cliOpenReleasePage');
       if (currentNorm && latestNorm) {
         if (currentNorm === latestNorm) {
-          $.vscode.window.showInformationMessage(`arduino-cli is up to date (current: ${current})`);
+          $.vscode.window.showInformationMessage($.t('cliUpToDate', { current }));
         } else {
           if ($.isManagedCliEnabled()) {
             const updateNow = $.t('cliManagedUpdateNow');
@@ -125,21 +127,21 @@ module.exports = function createCliCommands($) {
             if (sel === updateNow) await $.ensureManagedCli({ force: true });
             return;
           }
-          const btns = isWin ? ['Open MSI', 'Open Release Page'] : ['Open Release Page'];
-          const sel = await $.vscode.window.showInformationMessage(`A newer arduino-cli is available: ${latest} (current: ${current})`, ...btns);
-          if (sel === 'Open MSI') $.vscode.env.openExternal($.vscode.Uri.parse(msiUrl));
-          if (sel === 'Open Release Page') $.vscode.env.openExternal($.vscode.Uri.parse('https://github.com/arduino/arduino-cli/releases/latest'));
+          const btns = isWin ? [openMsi, openReleasePage] : [openReleasePage];
+          const sel = await $.vscode.window.showInformationMessage($.t('cliNewerAvailable', { latest, current }), ...btns);
+          if (sel === openMsi) $.vscode.env.openExternal($.vscode.Uri.parse(msiUrl));
+          if (sel === openReleasePage) $.vscode.env.openExternal($.vscode.Uri.parse('https://github.com/arduino/arduino-cli/releases/latest'));
         }
       } else {
-        const msg = `Latest arduino-cli: ${latest || '(unknown)'}`;
+        const msg = $.t('cliLatestVersion', { latest: latest || '?' });
         channel.appendLine(msg);
         if (isWin) {
-          const sel = await $.vscode.window.showInformationMessage(`${msg}`, 'Open MSI', 'Open Release Page');
-          if (sel === 'Open MSI') $.vscode.env.openExternal($.vscode.Uri.parse(msiUrl));
-          if (sel === 'Open Release Page') $.vscode.env.openExternal($.vscode.Uri.parse('https://github.com/arduino/arduino-cli/releases/latest'));
+          const sel = await $.vscode.window.showInformationMessage(msg, openMsi, openReleasePage);
+          if (sel === openMsi) $.vscode.env.openExternal($.vscode.Uri.parse(msiUrl));
+          if (sel === openReleasePage) $.vscode.env.openExternal($.vscode.Uri.parse('https://github.com/arduino/arduino-cli/releases/latest'));
         } else {
-          const sel = await $.vscode.window.showInformationMessage(`${msg}`, 'Open Release Page');
-          if (sel === 'Open Release Page') $.vscode.env.openExternal($.vscode.Uri.parse('https://github.com/arduino/arduino-cli/releases/latest'));
+          const sel = await $.vscode.window.showInformationMessage(msg, openReleasePage);
+          if (sel === openReleasePage) $.vscode.env.openExternal($.vscode.Uri.parse('https://github.com/arduino/arduino-cli/releases/latest'));
         }
       }
     } catch (e) {

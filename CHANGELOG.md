@@ -1,6 +1,10 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) The remaining English-only notifications (arduino-cli version check and its buttons, the retry prompt after choosing an arduino-cli path, and Examples Browser messages) now follow the Japanese/English setting. A test now rejects hard-coded notification strings.
+- (JA) 英語のみだった残りの通知（arduino-cli のバージョン確認とそのボタン、arduino-cli のパスを選んだ後の再実行の確認、Examples Browser のメッセージ）を日本語と英語で切り替えるようにしました。通知に文字列を直接書いていないかをテストで確認するようにしました。
+- (EN) Upload Data now offers to create the `data` folder when the sketch has none, and all of its messages are shown in Japanese or English (they were English only).
+- (JA) Upload Data で、スケッチに `data` フォルダーがない場合に作成するボタンを表示するようにしました。また、Upload Data のメッセージを日本語と英語で切り替えて表示するようにしました（これまでは英語のみでした）。
 - (EN) Fixed Debug (cppdbg) failing to connect with "Remote replied unexpectedly to 'vMustReplyEmpty'" on boards such as ESP32-P4: OpenOCD answers the first packets only after halting the cores and loading its flasher stub, which exceeded GDB's 2-second default. The generated configuration now sets `set remotetimeout 30` before connecting (an existing `set remotetimeout` is kept).
 - (JA) ESP32-P4 などで Debug（cppdbg）が「Remote replied unexpectedly to 'vMustReplyEmpty'」で接続できない不具合を修正しました。OpenOCD はコアの停止と書き込み用スタブの読み込みが終わってから最初の応答を返すため、GDB の既定の 2 秒を超えていました。生成する構成で、接続前に `set remotetimeout 30` を設定します（`set remotetimeout` の指定がすでにある場合はそちらを使います）。
 - (EN) Debug now closes the serial monitor before starting, so the pre-launch upload is not blocked by a monitor holding the port (VS Code reported only "startDebugging returned false").
