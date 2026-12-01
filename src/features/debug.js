@@ -32,8 +32,9 @@ function withRemoteTimeout(commands) {
  * - setupCommands run before connecting: only GDB settings (`set ...`), plus a longer
  *   `remotetimeout` (OpenOCD answers slowly while halting, e.g. ESP32).
  * - postRemoteConnectCommands run after connecting: monitor commands and breakpoints.
- * Resets after connecting are dropped: with FreeRTOS awareness the threads GDB knows
- * vanish, and cpptools fails ("Failed to find thread 1 for break event"). Connection
+ * Resets after connecting are dropped (with ESP's matching `gdb_sync`): with FreeRTOS
+ * awareness the threads GDB knows vanish, and cpptools fails ("Failed to find thread 1
+ * for break event"). Connection
  * commands and "continue" are dropped too (cppdbg connects, and launchCompleteCommand
  * "exec-continue" starts execution).
  */
@@ -48,6 +49,9 @@ function buildCppdbgCommands(commands) {
     if (/^target\s+(?:extended-)?remote\b/.test(lower)) continue;
     if (/^(?:c|cont|continue)$/.test(lower)) continue;
     if (/^(?:monitor|mon)\s+reset\b/.test(lower)) continue;
+    // ESP's "gdb_sync" pairs with a reset after connecting: it makes the next resume
+    // report a halt at once, which showed up as a SIGINT on the first continue.
+    if (/^(?:monitor|mon)\s+gdb[_ ]sync$/.test(lower)) continue;
     if (/^(?:maintenance flush register-cache|flushregs)$/.test(lower)) continue;
     if (/^set\s/.test(lower)) setup.push(text);
     else post.push(text);
