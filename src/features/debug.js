@@ -25,15 +25,17 @@ function withRemoteTimeout(commands) {
 }
 
 /**
- * Split the platform's GDB commands for cppdbg, starting like the Arduino IDE
- * (Cortex-Debug): reset and halt after connecting, set the breakpoints, then run.
- * - setupCommands run before "-target-select remote": only GDB settings (`set ...`),
- *   plus a longer `remotetimeout` (OpenOCD answers slowly while halting, e.g. ESP32).
+ * Split the platform's GDB commands for cppdbg.
+ * The board is reset and halted by OpenOCD before GDB connects (see
+ * CPPDBG_OPENOCD_RESET_ARGS), so execution starts from the beginning like the Arduino
+ * IDE and a breakpoint in loop() is hit on the first iteration.
+ * - setupCommands run before connecting: only GDB settings (`set ...`), plus a longer
+ *   `remotetimeout` (OpenOCD answers slowly while halting, e.g. ESP32).
  * - postRemoteConnectCommands run after connecting: monitor commands and breakpoints.
- *   Without a reset there, the already running sketch is interrupted midway and a
- *   breakpoint in loop() only hits after some iterations.
- * Connection commands and "continue" are dropped (cppdbg connects, and
- * launchCompleteCommand "exec-continue" starts execution).
+ * Resets after connecting are dropped: with FreeRTOS awareness the threads GDB knows
+ * vanish, and cpptools fails ("Failed to find thread 1 for break event"). Connection
+ * commands and "continue" are dropped too (cppdbg connects, and launchCompleteCommand
+ * "exec-continue" starts execution).
  */
 function buildCppdbgCommands(commands) {
   const normalize = (cmd) => String(cmd || '').replace(/\s+/g, ' ').trim();
@@ -45,17 +47,12 @@ function buildCppdbgCommands(commands) {
     const lower = text.toLowerCase();
     if (/^target\s+(?:extended-)?remote\b/.test(lower)) continue;
     if (/^(?:c|cont|continue)$/.test(lower)) continue;
+    if (/^(?:monitor|mon)\s+reset\b/.test(lower)) continue;
+    if (/^(?:maintenance flush register-cache|flushregs)$/.test(lower)) continue;
     if (/^set\s/.test(lower)) setup.push(text);
     else post.push(text);
   }
-  const isReset = (text) => /^(?:monitor|mon)\s+reset\b/i.test(text);
   const isBreakpoint = (text) => /^(?:t?hb|tbreak|break|b|hbreak|thbreak)\b/i.test(text);
-  if (!post.some(isReset)) post.unshift('monitor reset halt');
-  // The reset changes the registers behind GDB's back.
-  const lastReset = post.map(isReset).lastIndexOf(true);
-  if (!post.some((text) => /^(?:maintenance flush register-cache|flushregs)$/i.test(text))) {
-    post.splice(lastReset + 1, 0, 'maintenance flush register-cache');
-  }
   if (!post.some(isBreakpoint)) post.push('thb setup');
   return {
     setupCommands: withRemoteTimeout(setup.map((text) => ({ text }))),
@@ -63,6 +60,9 @@ function buildCppdbgCommands(commands) {
     postRemoteConnectCommands: post.map((text) => ({ text, ignoreFailures: true }))
   };
 }
+
+/** OpenOCD arguments that reset and halt the board before GDB connects (cppdbg). */
+const CPPDBG_OPENOCD_RESET_ARGS = ['-c', 'init', '-c', 'reset halt'];
 
 module.exports = function createDebug($) {
   async function ensureDebugBuildPath(sketchDir, profileName, fqbn) {
@@ -1026,6 +1026,7 @@ module.exports = function createDebug($) {
       if (scriptsDir) debugServerArgsParts.push('-s', scriptsDir);
       for (const script of openOcdScripts) debugServerArgsParts.push('--file', script);
       if (serverArgs.length) debugServerArgsParts.push(...serverArgs);
+      debugServerArgsParts.push(...CPPDBG_OPENOCD_RESET_ARGS);
       const debugServerArgs = debugServerArgsParts.length
         ? debugServerArgsParts.map((part) => $.quoteArg(part)).join(' ')
         : '';
