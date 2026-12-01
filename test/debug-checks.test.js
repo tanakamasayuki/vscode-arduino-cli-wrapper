@@ -65,18 +65,19 @@ test('without Cortex-Debug, only this profile\'s cortex-debug entry is removed f
 test('cppdbg starts from a reset done by OpenOCD, like the Arduino IDE', () => {
   const debug = createDebug({});
   const texts = (list) => list.map(e => e.text);
-  // No platform commands (e.g. ESP32-P4): only the breakpoint in setup().
+  // No platform commands (e.g. ESP32-P4): no breakpoint is added behind cpptools' back.
   const plain = debug.buildCppdbgCommands([]);
   assert.deepEqual(texts(plain.setupCommands), ['set remotetimeout 30']);
-  assert.deepEqual(texts(plain.postRemoteConnectCommands), ['thb setup']);
-  assert.equal(plain.postRemoteConnectCommands.every(e => e.ignoreFailures === true), true);
+  assert.deepEqual(texts(plain.postRemoteConnectCommands), []);
+  assert.equal(debug.buildCppdbgCommands(['monitor arm semihosting enable']).postRemoteConnectCommands.every(e => e.ignoreFailures === true), true);
   // ESP32-S3 style list: settings before connecting; resets, gdb_sync and "c" dropped (OpenOCD resets before GDB connects).
   const esp = debug.buildCppdbgCommands(['set remote hardware-watchpoint-limit 2', 'monitor reset halt', 'monitor gdb_sync', 'flushregs', 'thb setup', 'c']);
   assert.deepEqual(texts(esp.setupCommands), ['set remotetimeout 30', 'set remote hardware-watchpoint-limit 2']);
-  assert.deepEqual(texts(esp.postRemoteConnectCommands), ['thb setup']);
-  assert.deepEqual(texts(debug.buildCppdbgCommands(['monitor gdb sync', 'mon reset']).postRemoteConnectCommands), ['thb setup']);
-  // Connection commands are left to cppdbg.
-  assert.deepEqual(texts(debug.buildCppdbgCommands(['target extended-remote :3333', 'break main']).postRemoteConnectCommands), ['break main']);
+  assert.deepEqual(texts(esp.postRemoteConnectCommands), []);
+  assert.deepEqual(texts(debug.buildCppdbgCommands(['monitor gdb sync', 'mon reset']).postRemoteConnectCommands), []);
+  // Connection commands are left to cppdbg; breakpoints cpptools did not set are dropped
+  // (a stop there shows as an exception, "Hit breakpoint N at 0x...").
+  assert.deepEqual(texts(debug.buildCppdbgCommands(['target extended-remote :3333', 'break main', 'monitor arm semihosting enable']).postRemoteConnectCommands), ['monitor arm semihosting enable']);
 });
 
 test('the selected port is passed to GetDebugConfig so {debug.port} is filled', () => {

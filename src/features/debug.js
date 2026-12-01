@@ -31,7 +31,11 @@ function withRemoteTimeout(commands) {
  * IDE and a breakpoint in loop() is hit on the first iteration.
  * - setupCommands run before connecting: only GDB settings (`set ...`), plus a longer
  *   `remotetimeout` (OpenOCD answers slowly while halting, e.g. ESP32).
- * - postRemoteConnectCommands run after connecting: monitor commands and breakpoints.
+ * - postRemoteConnectCommands run after connecting: monitor commands.
+ * Breakpoint commands (such as "thb setup") are dropped: cpptools does not know a
+ * breakpoint set behind its back and reports the stop as an exception ("Hit breakpoint
+ * N at 0x..."). Execution starts from a reset, so breakpoints set in VS Code (also in
+ * setup()) are hit.
  * Resets after connecting are dropped (with ESP's matching `gdb_sync`): with FreeRTOS
  * awareness the threads GDB knows vanish, and cpptools fails ("Failed to find thread 1
  * for break event"). Connection
@@ -53,11 +57,10 @@ function buildCppdbgCommands(commands) {
     // report a halt at once, which showed up as a SIGINT on the first continue.
     if (/^(?:monitor|mon)\s+gdb[_ ]sync$/.test(lower)) continue;
     if (/^(?:maintenance flush register-cache|flushregs)$/.test(lower)) continue;
+    if (/^(?:t?hb|tb|tbreak|break|b|hbreak|thbreak)\b/.test(lower)) continue;
     if (/^set\s/.test(lower)) setup.push(text);
     else post.push(text);
   }
-  const isBreakpoint = (text) => /^(?:t?hb|tbreak|break|b|hbreak|thbreak)\b/i.test(text);
-  if (!post.some(isBreakpoint)) post.push('thb setup');
   return {
     setupCommands: withRemoteTimeout(setup.map((text) => ({ text }))),
     // Ignore failures so a GDB server without these monitor commands still starts the session.
