@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+
+## 2.0.2
 - (EN) Debug now passes the selected port when asking arduino-cli for the debug configuration, so `{debug.port}` in the platform's settings is filled (for example `ch32rv:probe={debug.port}` selects the probe instead of relying on a single attached one).
 - (JA) Debug で、デバッグ設定を arduino-cli から取得するときに選択中のポートを渡すようにしました。プラットフォームの設定の `{debug.port}` が埋まります（例: `ch32rv:probe={debug.port}` で、接続中の 1 台に頼らずプローブを指定できます）。
 - (EN) In WSL, Debug now works with boards and probes attached to Windows: the sketch is built in WSL, and the upload, OpenOCD and GDB run on Windows. The Windows `gdb.exe` is driven by the Microsoft C/C++ debugger through a bridge that converts file paths between WSL and Windows. When the session ends, the Windows OpenOCD is shut down through GDB so it does not keep holding the probe. Previously Debug refused Windows ports in WSL.
