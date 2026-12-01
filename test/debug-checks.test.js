@@ -61,3 +61,20 @@ test('without Cortex-Debug, only this profile\'s cortex-debug entry is removed f
   const names = JSON.parse(written).configurations.map(c => `${c.name}|${c.program || ''}`);
   assert.deepEqual(names, ['Arduino Debug b (p2) (cortex-debug)|', 'My own cortex config|', 'Arduino Debug a (p1) (cppdbg)|new']);
 });
+
+test('cppdbg resets after connecting and runs from the start, like the Arduino IDE', () => {
+  const debug = createDebug({});
+  const texts = (list) => list.map(e => e.text);
+  // No platform commands (e.g. ESP32-P4): reset, flush registers, break in setup().
+  const plain = debug.buildCppdbgCommands([]);
+  assert.deepEqual(texts(plain.setupCommands), ['set remotetimeout 30']);
+  assert.deepEqual(texts(plain.postRemoteConnectCommands), ['monitor reset halt', 'maintenance flush register-cache', 'thb setup']);
+  assert.equal(plain.postRemoteConnectCommands.every(e => e.ignoreFailures === true), true);
+  // ESP32-S3 style list: settings before connecting, monitor commands after, "c" dropped.
+  const esp = debug.buildCppdbgCommands(['set remote hardware-watchpoint-limit 2', 'monitor reset halt', 'monitor gdb_sync', 'thb setup', 'c']);
+  assert.deepEqual(texts(esp.setupCommands), ['set remotetimeout 30', 'set remote hardware-watchpoint-limit 2']);
+  assert.deepEqual(texts(esp.postRemoteConnectCommands), ['monitor reset halt', 'maintenance flush register-cache', 'monitor gdb_sync', 'thb setup']);
+  // Connection commands are left to cppdbg.
+  assert.deepEqual(texts(debug.buildCppdbgCommands(['target extended-remote :3333', 'break main']).postRemoteConnectCommands),
+    ['monitor reset halt', 'maintenance flush register-cache', 'break main']);
+});

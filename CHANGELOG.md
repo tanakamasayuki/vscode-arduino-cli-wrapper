@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Debug with the Microsoft C/C++ debugger now resets and halts the board after connecting and runs from the start, like the Arduino IDE, so a breakpoint in `loop()` is hit on the first iteration. Previously it attached to the already running sketch, and the breakpoint was only hit after some iterations. GDB settings run before connecting and the platform's monitor commands after (`postRemoteConnectCommands`).
+- (JA) Microsoft C/C++ デバッガーでの Debug で、接続後にボードをリセットして停止させ、Arduino IDE と同じく最初から実行するようにしました。`loop()` のブレークポイントで 1 周目から止まります。これまでは動作中のスケッチに途中から接続していたため、何周かしてから止まっていました。GDB の設定は接続前に、プラットフォームの monitor コマンドは接続後（`postRemoteConnectCommands`）に実行します。
 
 ## 2.0.1
 - (EN) Debug now passes the SVD file to the Microsoft C/C++ configuration as well (`svdPath`), so the Peripheral Viewer extension shows peripheral registers with cppdbg too. An SVD that the core names but does not ship is reported in the log instead of being written.

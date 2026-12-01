@@ -21,6 +21,46 @@ function withRemoteTimeout(commands) {
   return list;
 }
 
+/**
+ * Split the platform's GDB commands for cppdbg, starting like the Arduino IDE
+ * (Cortex-Debug): reset and halt after connecting, set the breakpoints, then run.
+ * - setupCommands run before "-target-select remote": only GDB settings (`set ...`),
+ *   plus a longer `remotetimeout` (OpenOCD answers slowly while halting, e.g. ESP32).
+ * - postRemoteConnectCommands run after connecting: monitor commands and breakpoints.
+ *   Without a reset there, the already running sketch is interrupted midway and a
+ *   breakpoint in loop() only hits after some iterations.
+ * Connection commands and "continue" are dropped (cppdbg connects, and
+ * launchCompleteCommand "exec-continue" starts execution).
+ */
+function buildCppdbgCommands(commands) {
+  const normalize = (cmd) => String(cmd || '').replace(/\s+/g, ' ').trim();
+  const setup = [];
+  const post = [];
+  for (const raw of Array.isArray(commands) ? commands : []) {
+    const text = normalize(raw);
+    if (!text) continue;
+    const lower = text.toLowerCase();
+    if (/^target\s+(?:extended-)?remote\b/.test(lower)) continue;
+    if (/^(?:c|cont|continue)$/.test(lower)) continue;
+    if (/^set\s/.test(lower)) setup.push(text);
+    else post.push(text);
+  }
+  const isReset = (text) => /^(?:monitor|mon)\s+reset\b/i.test(text);
+  const isBreakpoint = (text) => /^(?:t?hb|tbreak|break|b|hbreak|thbreak)\b/i.test(text);
+  if (!post.some(isReset)) post.unshift('monitor reset halt');
+  // The reset changes the registers behind GDB's back.
+  const lastReset = post.map(isReset).lastIndexOf(true);
+  if (!post.some((text) => /^(?:maintenance flush register-cache|flushregs)$/i.test(text))) {
+    post.splice(lastReset + 1, 0, 'maintenance flush register-cache');
+  }
+  if (!post.some(isBreakpoint)) post.push('thb setup');
+  return {
+    setupCommands: withRemoteTimeout(setup.map((text) => ({ text }))),
+    // Ignore failures so a GDB server without these monitor commands still starts the session.
+    postRemoteConnectCommands: post.map((text) => ({ text, ignoreFailures: true }))
+  };
+}
+
 module.exports = function createDebug($) {
   async function ensureDebugBuildPath(sketchDir, profileName, fqbn) {
     if (!sketchDir) return '';
@@ -881,39 +921,10 @@ module.exports = function createDebug($) {
       if (preLaunchTaskLabel) cppdbgConfig.preLaunchTask = preLaunchTaskLabel;
       // Peripheral Viewer (mcu-debug) reads `svdPath` for debuggers other than cortex-debug.
       if (svdLaunchPath) cppdbgConfig.svdPath = svdLaunchPath;
-      let cppdbgCommands = [];
-      const combinedPrimary = [...overrideAttachRaw, ...overrideLaunchRaw];
-      const combinedSecondary = [...postAttachRaw, ...postLaunchRaw];
-      const isBlockedMonitorCommand = (cmd) => {
-        const normalized = normalizeCommandText(cmd).toLowerCase();
-        return normalized === 'monitor reset halt' || normalized === 'monitor gdb_sync' || normalized === 'monitor gdb sync';
-      };
-      const isRemoteConnect = (cmd) => {
-        const normalized = String(cmd || '').replace(/\s+/g, ' ').trim().toLowerCase();
-        if (!normalized.startsWith('target ')) return false;
-        return /\b(?:extended-)?remote\b/.test(normalized);
-      };
-      const appendSanitizedCommands = (source) => {
-        for (const cmd of source) {
-          const trimmed = String(cmd || '').trim();
-          if (!trimmed) continue;
-          if (isRemoteConnect(trimmed)) continue;
-          if (isBlockedMonitorCommand(trimmed)) continue;
-          cppdbgCommands.push({ text: trimmed });
-        }
-      };
-      appendSanitizedCommands(combinedPrimary);
-      appendSanitizedCommands(combinedSecondary);
-      if (!cppdbgCommands.length) {
-        cppdbgCommands.push({ text: 'thb setup' });
-      }
-      const hasBreakpointCommand = cppdbgCommands.some((entry) => isBreakpointCommand(entry && entry.text));
-      // setupCommands run before "-target-select remote". OpenOCD answers the first
-      // packets only after halting the cores (and, on ESP32, loading its flasher stub),
-      // which can exceed GDB's 2 s default and desynchronize the replies
-      // ("Remote replied unexpectedly to 'vMustReplyEmpty'").
-      cppdbgConfig.setupCommands = withRemoteTimeout(cppdbgCommands);
-      cppdbgConfig.launchCompleteCommand = hasBreakpointCommand ? 'exec-continue' : 'None';
+      const cppdbgCommands = buildCppdbgCommands([...overrideAttachRaw, ...overrideLaunchRaw, ...postAttachRaw, ...postLaunchRaw]);
+      cppdbgConfig.setupCommands = cppdbgCommands.setupCommands;
+      cppdbgConfig.postRemoteConnectCommands = cppdbgCommands.postRemoteConnectCommands;
+      cppdbgConfig.launchCompleteCommand = 'exec-continue';
 
       const hasCortex = !!$.vscode.extensions.getExtension('marus25.cortex-debug');
       const configsForFile = hasCortex ? [cortexConfig, cppdbgConfig] : [cppdbgConfig];
@@ -966,6 +977,7 @@ module.exports = function createDebug($) {
     isExecutableAvailable,
     resolveExecutablePath,
     withRemoteTimeout,
+    buildCppdbgCommands,
     resolveGdbExecutable,
     normalizeCortexDebugValue,
     setNestedCortexValue,
