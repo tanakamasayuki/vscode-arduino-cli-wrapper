@@ -68,6 +68,18 @@ function buildCppdbgCommands(commands) {
 /** OpenOCD arguments that reset and halt the board before GDB connects (cppdbg). */
 const CPPDBG_OPENOCD_RESET_ARGS = ['-c', 'init', '-c', 'reset halt'];
 
+/**
+ * Port for GetDebugConfig, so `{debug.port}` in the platform's debug settings is filled
+ * (for example `ch32rv:probe={debug.port}` picks the probe). Undefined without a port.
+ */
+function debugPortForRequest(address) {
+  const value = String(address || '').trim();
+  if (!value) return undefined;
+  const scheme = value.match(/^([A-Za-z][\w+.-]*):\/\//);
+  const protocol = scheme ? scheme[1].toLowerCase() : (/^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$/.test(value) ? 'network' : 'serial');
+  return { address: value, protocol };
+}
+
 module.exports = function createDebug($) {
   async function ensureDebugBuildPath(sketchDir, profileName, fqbn) {
     if (!sketchDir) return '';
@@ -102,7 +114,7 @@ module.exports = function createDebug($) {
    * the --show-properties values. Falls back to the properties unchanged when the
    * daemon is unavailable or the sketch has not been built yet.
    */
-  async function resolveDebugPropsViaGrpc(props, { profile, fqbn, sketchDir }) {
+  async function resolveDebugPropsViaGrpc(props, { profile, fqbn, sketchDir, port }) {
     try {
       const service = $.getArduinoService();
       const client = await service.getClient();
@@ -112,7 +124,8 @@ module.exports = function createDebug($) {
         fqbn: fqbn || (entry.profile && entry.profile.fqbn) || props['build.fqbn'] || '',
         sketchPath: sketchDir,
         importDir: props['build.path'] || '',
-        programmer: (entry.profile && entry.profile.programmer) || ''
+        programmer: (entry.profile && entry.profile.programmer) || '',
+        port: debugPortForRequest(port)
       });
       return debugConfig.applyDebugConfigToProps(props, response);
     } catch (err) {
@@ -127,7 +140,7 @@ module.exports = function createDebug($) {
    * and OpenOCD scripts stay Windows paths; the ELF and SVD are mapped back to WSL.
    * Returns null (after telling the user) when the Windows side cannot be used.
    */
-  async function resolveWindowsDebugProps(props, { profile, fqbn, sketchDir, buildPath }) {
+  async function resolveWindowsDebugProps(props, { profile, fqbn, sketchDir, buildPath, port }) {
     const channel = $.getOutput();
     try {
       const winSketch = await $.convertPathForWindowsCli(sketchDir);
@@ -143,7 +156,8 @@ module.exports = function createDebug($) {
         fqbn: fqbn || (entry.profile && entry.profile.fqbn) || props['build.fqbn'] || '',
         sketchPath: winSketch,
         importDir: winBuild,
-        programmer: (entry.profile && entry.profile.programmer) || ''
+        programmer: (entry.profile && entry.profile.programmer) || '',
+        port: debugPortForRequest(port)
       }), profile ? { profile, sketchPath: winSketch } : {}, { onProgress });
       const out = debugConfig.applyDebugConfigToProps(props, response);
       if (out['debug.executable']) out['debug.executable'] = gdbWslBridge.toWslPath(out['debug.executable']);
@@ -625,10 +639,10 @@ module.exports = function createDebug($) {
       }
 
       let props = parseCliProperties(compileResult.stdout || '');
-      props = await resolveDebugPropsViaGrpc(props, { profile: selectedProfile, fqbn: usedFqbn, sketchDir: targetDir });
+      props = await resolveDebugPropsViaGrpc(props, { profile: selectedProfile, fqbn: usedFqbn, sketchDir: targetDir, port });
       if (windowsDebug) {
         channel.appendLine($.t('debugWindowsMode', { port }));
-        props = await resolveWindowsDebugProps(props, { profile: selectedProfile, fqbn: usedFqbn, sketchDir: targetDir, buildPath: props['build.path'] || debugBuildPath });
+        props = await resolveWindowsDebugProps(props, { profile: selectedProfile, fqbn: usedFqbn, sketchDir: targetDir, buildPath: props['build.path'] || debugBuildPath, port });
         if (!props) return;
       }
       const resolvedBuildPathRaw = props['build.path'] || debugBuildPath || '';
@@ -1128,6 +1142,7 @@ module.exports = function createDebug($) {
     ensureGdbBridgeScript,
     resolveWindowsDebugProps,
     buildCppdbgCommands,
+    debugPortForRequest,
     resolveGdbExecutable,
     normalizeCortexDebugValue,
     setNestedCortexValue,

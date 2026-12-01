@@ -78,3 +78,12 @@ test('cppdbg starts from a reset done by OpenOCD, like the Arduino IDE', () => {
   // Connection commands are left to cppdbg.
   assert.deepEqual(texts(debug.buildCppdbgCommands(['target extended-remote :3333', 'break main']).postRemoteConnectCommands), ['break main']);
 });
+
+test('the selected port is passed to GetDebugConfig so {debug.port} is filled', () => {
+  const debug = createDebug({});
+  assert.deepEqual(debug.debugPortForRequest('wchlink://BC5F4B9407F3'), { address: 'wchlink://BC5F4B9407F3', protocol: 'wchlink' });
+  assert.deepEqual(debug.debugPortForRequest('COM5'), { address: 'COM5', protocol: 'serial' });
+  assert.deepEqual(debug.debugPortForRequest('/dev/ttyACM0'), { address: '/dev/ttyACM0', protocol: 'serial' });
+  assert.deepEqual(debug.debugPortForRequest('192.168.1.20'), { address: '192.168.1.20', protocol: 'network' });
+  assert.equal(debug.debugPortForRequest(''), undefined);
+});
