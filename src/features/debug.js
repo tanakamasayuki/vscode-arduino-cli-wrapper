@@ -1,13 +1,16 @@
 'use strict';
 // Debug: compile with debug flags and generate cortex-debug / cppdbg launch configurations.
 const path = require('path');
+const fs = require('fs');
+const cp = require('child_process');
 
 /**
  * Dependencies from extension.js are injected as `$`:
- * functions: commandSetFqbn, commandSetPort, compileWithIntelliSense, ensureCliReady, formatDurationSeconds, getConfig, getFqbnFromSketchYaml, getOutput, getStoredPortInfo, isNoPortSelected, pathExists, pathExistsSafe, pickInoFromWorkspace, quoteArg, readSketchYamlInfo, readTextFile, rememberSelectedProfile, resolveProfileName, sanitizeProfileFolderName, shouldUseWindowsSerial, showError, t, writeTextFile
- * values: BUILD_DIR_NAME, CORTEX_DEBUG_ARRAY_FIELDS, STATE_FQBN, _isWslEnv, extContext, monitorTerminal, vscode
+ * functions: commandSetFqbn, commandSetPort, compileWithIntelliSense, convertPathForWindowsCli, ensureCliReady, formatDurationSeconds, getConfig, getFqbnFromSketchYaml, getOutput, getStoredPortInfo, isNoPortSelected, pathExists, pathExistsSafe, pickInoFromWorkspace, quoteArg, readSketchYamlInfo, readTextFile, rememberSelectedProfile, resolveProfileName, resolveWindowsCliExecutable, sanitizeProfileFolderName, shouldUseWindowsSerial, showError, t, withWindowsInstance, writeTextFile
+ * values: BUILD_DIR_NAME, CORTEX_DEBUG_ARRAY_FIELDS, STATE_FQBN, _isWslEnv, extContext, grpcProgress, monitorTerminal, vscode
  */
 const debugConfig = require('../cli/debug-config');
+const gdbWslBridge = require('../debug/gdb-wsl-bridge');
 
 /** GDB remote timeout for the first packets after connecting to OpenOCD. */
 const GDB_REMOTE_TIMEOUT_SECONDS = 30;
@@ -114,6 +117,93 @@ module.exports = function createDebug($) {
     }
   }
 
+  /**
+   * WSL + board on Windows: take the debug tools from the Windows-side daemon
+   * (GetDebugConfig with the sketch and build folder as Windows paths). Tool paths
+   * and OpenOCD scripts stay Windows paths; the ELF and SVD are mapped back to WSL.
+   * Returns null (after telling the user) when the Windows side cannot be used.
+   */
+  async function resolveWindowsDebugProps(props, { profile, fqbn, sketchDir, buildPath }) {
+    const channel = $.getOutput();
+    try {
+      const winSketch = await $.convertPathForWindowsCli(sketchDir);
+      const winBuild = buildPath ? await $.convertPathForWindowsCli(buildPath) : '';
+      if (!winSketch) throw new Error(`cannot convert ${sketchDir} to a Windows path`);
+      const progressState = {};
+      const onProgress = (p) => {
+        const line = $.grpcProgress.formatDownloadProgress(p && p.downloadProgress, progressState) || $.grpcProgress.formatTaskProgress(p && p.taskProgress);
+        if (line) channel.appendLine(line);
+      };
+      const response = await $.withWindowsInstance((client, instance, entry) => client.unary('getDebugConfig', {
+        instance,
+        fqbn: fqbn || (entry.profile && entry.profile.fqbn) || props['build.fqbn'] || '',
+        sketchPath: winSketch,
+        importDir: winBuild,
+        programmer: (entry.profile && entry.profile.programmer) || ''
+      }), profile ? { profile, sketchPath: winSketch } : {}, { onProgress });
+      const out = debugConfig.applyDebugConfigToProps(props, response);
+      if (out['debug.executable']) out['debug.executable'] = gdbWslBridge.toWslPath(out['debug.executable']);
+      if (out['debug.svd_file']) out['debug.svd_file'] = gdbWslBridge.toWslPath(out['debug.svd_file']);
+      return out;
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      channel.appendLine($.t('debugWindowsConfigFailed', { msg }));
+      $.vscode.window.showErrorMessage($.t('debugWindowsConfigFailed', { msg }));
+      return null;
+    }
+  }
+
+  /** Find a command on the Windows PATH (from WSL) and return it as a WSL path, or ''. */
+  function findOnWindowsPath(name) {
+    return new Promise((resolve) => {
+      let stdout = '';
+      let child;
+      try {
+        child = cp.spawn('cmd.exe', ['/d', '/c', 'where', name], { shell: false, cwd: '/mnt/c' });
+      } catch (_) {
+        resolve('');
+        return;
+      }
+      child.stdout.on('data', (d) => { stdout += d.toString(); });
+      child.on('error', () => resolve(''));
+      child.on('close', (code) => {
+        const first = code === 0 ? stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) : '';
+        resolve(first ? gdbWslBridge.toWslPath(first) : '');
+      });
+    });
+  }
+
+  /**
+   * Resolve a Windows tool reported by arduino-cli (path without ".exe", or a bare
+   * command name on the Windows PATH) to a WSL path of the .exe, or ''.
+   */
+  async function resolveWindowsExecutable(winPathOrName) {
+    const value = String(winPathOrName || '').trim();
+    if (!value) return '';
+    const winOptions = { platform: 'win32', env: { PATHEXT: '.EXE;.CMD;.BAT' } };
+    if (/^[a-zA-Z]:|[\\/]/.test(value)) return resolveExecutablePath(gdbWslBridge.toWslPath(value), winOptions);
+    const found = await findOnWindowsPath(value);
+    return found ? resolveExecutablePath(found, winOptions) : '';
+  }
+
+  /**
+   * Write a small launcher that runs the Windows gdb.exe through gdb-wsl-bridge.js
+   * (cpptools needs a single executable for miDebuggerPath). Rewritten on every run
+   * because the VS Code server's node path changes with updates.
+   */
+  async function ensureGdbBridgeScript(gdbWslPath) {
+    const base = ($.extContext && $.extContext.globalStorageUri && $.extContext.globalStorageUri.fsPath) || require('os').tmpdir();
+    const dir = path.join(base, 'debug');
+    await fs.promises.mkdir(dir, { recursive: true });
+    const hash = require('crypto').createHash('sha1').update(gdbWslPath).digest('hex').slice(0, 10);
+    const file = path.join(dir, `gdb-wsl-bridge-${hash}.sh`);
+    const bridge = path.join(__dirname, '..', 'debug', 'gdb-wsl-bridge.js');
+    const q = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
+    await fs.promises.writeFile(file, `#!/bin/sh\nexec ${q(process.execPath)} ${q(bridge)} ${q(gdbWslPath)} "$@"\n`, { mode: 0o755 });
+    await fs.promises.chmod(file, 0o755);
+    return file;
+  }
+
   function extractIndexedValues(props, prefix) {
     if (!props || typeof props !== 'object') return [];
     const values = [];
@@ -143,7 +233,6 @@ module.exports = function createDebug($) {
   async function resolveExecutablePath(exe, { platform = process.platform, env = process.env } = {}) {
     const value = String(exe || '').trim();
     if (!value) return '';
-    const fs = require('fs');
     const isFile = async (p) => { try { return (await fs.promises.stat(p)).isFile(); } catch (_) { return false; } };
     const exts = platform === 'win32'
       ? ['', ...String(env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean).map(e => e.toLowerCase())]
@@ -419,13 +508,6 @@ module.exports = function createDebug($) {
         targetDir = path.dirname(ino);
       }
       const channel = $.getOutput();
-      const portInfoInitial = $.getStoredPortInfo();
-      if ($.shouldUseWindowsSerial(portInfoInitial)) {
-        const message = $.t('cliWindowsOnlyOperation');
-        $.vscode.window.showErrorMessage(message);
-        channel.appendLine(message);
-        return;
-      }
       const targetUri = $.vscode.Uri.file(targetDir);
       const workspaceFolder = $.vscode.workspace.getWorkspaceFolder(targetUri)
         || ($.vscode.workspace.workspaceFolders && $.vscode.workspace.workspaceFolders.length > 0
@@ -478,12 +560,9 @@ module.exports = function createDebug($) {
         $.vscode.window.showErrorMessage($.t('portUnsetWarn'));
         return;
       }
-      if (port && $._isWslEnv && $.shouldUseWindowsSerial(portInfo)) {
-        // The debug task, OpenOCD and GDB all run inside WSL and cannot reach a
-        // probe or port attached to Windows.
-        $.vscode.window.showErrorMessage($.t('debugWindowsPortFromWsl', { port }));
-        return;
-      }
+      // WSL with a board or probe attached to Windows: build in WSL, but upload, run
+      // OpenOCD and GDB on Windows (see resolveWindowsDebugProps / gdb-wsl-bridge.js).
+      const windowsDebug = !!(port && $._isWslEnv && $.shouldUseWindowsSerial(portInfo));
 
       const sketchName = path.basename(targetDir) || 'sketch';
       const displayProfile = selectedProfile || usedFqbn || 'default';
@@ -543,12 +622,19 @@ module.exports = function createDebug($) {
 
       let props = parseCliProperties(compileResult.stdout || '');
       props = await resolveDebugPropsViaGrpc(props, { profile: selectedProfile, fqbn: usedFqbn, sketchDir: targetDir });
+      if (windowsDebug) {
+        channel.appendLine($.t('debugWindowsMode', { port }));
+        props = await resolveWindowsDebugProps(props, { profile: selectedProfile, fqbn: usedFqbn, sketchDir: targetDir, buildPath: props['build.path'] || debugBuildPath });
+        if (!props) return;
+      }
       const resolvedBuildPathRaw = props['build.path'] || debugBuildPath || '';
       const resolvedBuildPath = resolvedBuildPathRaw ? path.normalize(resolvedBuildPathRaw) : '';
       const projectName = props['build.project_name'] || path.basename(targetDir);
       const defaultElf = projectName.endsWith('.elf') ? projectName : `${projectName}.elf`;
       const elfPath = path.normalize(props['debug.executable'] || path.join(resolvedBuildPath, defaultElf));
-      const gdbPath = resolveGdbExecutable(props);
+      let gdbPath = resolveGdbExecutable(props);
+      // On Windows the GDB is reported without ".exe" and must be started through WSL interop.
+      if (gdbPath && windowsDebug) gdbPath = await resolveWindowsExecutable(gdbPath);
       if (!gdbPath) {
         $.vscode.window.showErrorMessage($.t('debugMissingGdb', { prefix: props['debug.toolchain.prefix'] || '?' }));
         return;
@@ -558,7 +644,9 @@ module.exports = function createDebug($) {
         $.vscode.window.showErrorMessage($.t('debugMissingOpenOcd'));
         return;
       }
-      const openOcdResolved = await resolveExecutablePath(openOcdConfigured);
+      const openOcdResolved = windowsDebug
+        ? await resolveWindowsExecutable(openOcdConfigured)
+        : await resolveExecutablePath(openOcdConfigured);
       if (!openOcdResolved) {
         // e.g. cores that expect OpenOCD on PATH (debug.server.openocd.path=openocd).
         $.vscode.window.showErrorMessage($.t('debugOpenOcdNotFound', { path: openOcdConfigured }));
@@ -566,7 +654,7 @@ module.exports = function createDebug($) {
       }
       // Keep a bare command name as written (resolved via PATH at launch); use the
       // real file for paths so Windows gets "openocd.exe".
-      const openOcdPath = (path.isAbsolute(openOcdConfigured) || /[\\/]/.test(openOcdConfigured)) ? openOcdResolved : openOcdConfigured;
+      const openOcdPath = (windowsDebug || path.isAbsolute(openOcdConfigured) || /[\\/]/.test(openOcdConfigured)) ? openOcdResolved : openOcdConfigured;
 
       const openOcdScripts = extractIndexedValues(props, 'debug.server.openocd.scripts');
       if (openOcdScripts.length === 0) {
@@ -582,7 +670,9 @@ module.exports = function createDebug($) {
         $.vscode.window.showErrorMessage($.t('debugMissingOpenOcd'));
         return;
       }
-      const scriptsDir = String(props['debug.server.openocd.scripts_dir'] || '').trim() || path.dirname(openOcdPath);
+      // Windows OpenOCD takes Windows paths: keep the reported scripts_dir as is.
+      const scriptsDir = String(props['debug.server.openocd.scripts_dir'] || '').trim()
+        || (windowsDebug ? path.win32.dirname(openOcdConfigured) : path.dirname(openOcdPath));
       const svdFileConfigured = String(props['debug.svd_file'] || props['debug.svdFile'] || '').trim();
       // Cores may point at an SVD they do not ship (e.g. esp32p4 in esp32 4.0.0).
       const svdFileRaw = svdFileConfigured && await $.pathExistsSafe(svdFileConfigured) ? svdFileConfigured : '';
@@ -761,7 +851,50 @@ module.exports = function createDebug($) {
       const taskCwd = toLaunchPath(workspaceFolder, targetDir) || path.normalize(targetDir);
       let preLaunchTaskLabel = '';
       const taskDefinitions = [];
-      if (useLocalBuildPath && buildPathForTasks) {
+      if (windowsDebug) {
+        // Build in WSL, then upload with the Windows arduino-cli.exe (the port is on Windows).
+        const compileTaskLabel = `Arduino: Debug Build ${displayName}`;
+        const uploadTaskLabel = `Arduino: Debug Upload ${displayName}`;
+        const compileTaskArgs = [...baseArgs, 'compile'];
+        if (cfg.verbose) compileTaskArgs.push('--verbose');
+        if (selectedProfile) compileTaskArgs.push('--profile', selectedProfile);
+        else compileTaskArgs.push('--fqbn', usedFqbn);
+        if (buildPathForTasks) compileTaskArgs.push('--build-path', buildPathForTasks);
+        compileTaskArgs.push('--build-property', 'compiler.cpp.extra_flags=-Og -g3');
+        compileTaskArgs.push('--build-property', 'compiler.c.extra_flags=-Og -g3');
+        compileTaskArgs.push('--build-property', 'compiler.S.extra_flags=-g3');
+        compileTaskArgs.push('--build-property', 'compiler.optimization_flags=-Og -g3');
+        compileTaskArgs.push('.');
+        const windowsExe = await $.resolveWindowsCliExecutable(channel);
+        const winSketch = await $.convertPathForWindowsCli(targetDir);
+        const winBuild = resolvedBuildPath ? await $.convertPathForWindowsCli(resolvedBuildPath) : '';
+        const uploadTaskArgs = ['upload', '--verbose'];
+        if (selectedProfile) uploadTaskArgs.push('--profile', selectedProfile);
+        else uploadTaskArgs.push('--fqbn', usedFqbn);
+        // Windows paths contain backslashes: quote them strongly for the shell.
+        const strong = (value) => ({ value, quoting: 'strong' });
+        uploadTaskArgs.push('-p', strong(port));
+        if (winBuild) uploadTaskArgs.push('--input-dir', strong(winBuild));
+        uploadTaskArgs.push(strong(winSketch || targetDir));
+        taskDefinitions.push({
+          label: compileTaskLabel,
+          type: 'shell',
+          command: exeCommand,
+          args: compileTaskArgs,
+          options: { cwd: taskCwd },
+          problemMatcher: ['$gcc']
+        });
+        taskDefinitions.push({
+          label: uploadTaskLabel,
+          type: 'shell',
+          command: quoteForTaskCommand(windowsExe),
+          args: uploadTaskArgs,
+          options: { cwd: taskCwd },
+          dependsOn: compileTaskLabel,
+          problemMatcher: []
+        });
+        preLaunchTaskLabel = uploadTaskLabel;
+      } else if (useLocalBuildPath && buildPathForTasks) {
         const compileTaskLabel = `Arduino: Debug Build ${displayName}`;
         const uploadTaskLabel = `Arduino: Debug Upload ${displayName}`;
         const compileTaskArgs = [...baseArgs, 'compile'];
@@ -919,6 +1052,10 @@ module.exports = function createDebug($) {
         setupCommands: []
       };
       if (preLaunchTaskLabel) cppdbgConfig.preLaunchTask = preLaunchTaskLabel;
+      if (windowsDebug) {
+        // cpptools (WSL) talks to the Windows gdb.exe through a bridge that converts file paths.
+        cppdbgConfig.miDebuggerPath = await ensureGdbBridgeScript(gdbPath);
+      }
       // Peripheral Viewer (mcu-debug) reads `svdPath` for debuggers other than cortex-debug.
       if (svdLaunchPath) cppdbgConfig.svdPath = svdLaunchPath;
       const cppdbgCommands = buildCppdbgCommands([...overrideAttachRaw, ...overrideLaunchRaw, ...postAttachRaw, ...postLaunchRaw]);
@@ -926,7 +1063,8 @@ module.exports = function createDebug($) {
       cppdbgConfig.postRemoteConnectCommands = cppdbgCommands.postRemoteConnectCommands;
       cppdbgConfig.launchCompleteCommand = 'exec-continue';
 
-      const hasCortex = !!$.vscode.extensions.getExtension('marus25.cortex-debug');
+      // Cortex-Debug cannot drive the Windows GDB from WSL; use cppdbg there.
+      const hasCortex = !windowsDebug && !!$.vscode.extensions.getExtension('marus25.cortex-debug');
       const configsForFile = hasCortex ? [cortexConfig, cppdbgConfig] : [cppdbgConfig];
       // launch.json may be shared (e.g. a /mnt/c folder used from Windows and WSL): without
       // Cortex-Debug here, drop only this profile's stale cortex-debug entry, not others.
@@ -977,6 +1115,10 @@ module.exports = function createDebug($) {
     isExecutableAvailable,
     resolveExecutablePath,
     withRemoteTimeout,
+    resolveWindowsExecutable,
+    findOnWindowsPath,
+    ensureGdbBridgeScript,
+    resolveWindowsDebugProps,
     buildCppdbgCommands,
     resolveGdbExecutable,
     normalizeCortexDebugValue,

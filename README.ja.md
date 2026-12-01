@@ -97,7 +97,7 @@ Windows 上で Arduino CLI のコンパイルが遅いときは、WSL (Windows S
 
 6. **Upload Data / Debug の注意点**
    - Upload Data も WSL から Windows の `COM` ポートへ書き込めます。WSL 内でファイルシステムイメージを生成し、Windows 側では `arduino-cli.exe --show-properties` と `esptool.exe` を自動で実行して転送するため、`usbipd` でのデバイス転送は不要です。
-   - 「Arduino CLI: Debug」は、デバッグ用のタスク・OpenOCD・GDB を WSL 内で実行するため、Windows につないだポートやデバッグプローブは使えません（開始前にその旨を表示します）。`usbipd-win` でボードやプローブを WSL に接続して WSL 側のポートを選ぶか、WSL ではない Windows のウィンドウから Debug を実行してください。`usbipd` を使う場合は、Linux 側で USB デバイスを開く権限も必要です。OpenOCD に同梱の udev ルールを入れてください（例: `sudo cp <openocd>/share/openocd/contrib/60-openocd.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger`）。入れていないと OpenOCD が `LIBUSB_ERROR_ACCESS` で失敗します。
+   - 「Arduino CLI: Debug」は、Windows につないだボードやデバッグプローブにも対応しています。ビルドは WSL で行い、書き込み・OpenOCD・GDB は Windows で実行します（Windows の `gdb.exe` は、ファイルのパスを変換する小さな中継を通して WSL から操作します）。プロファイルに必要なツールは Windows 側の daemon がインストールします。この場合 Cortex-Debug は使いません。`usbipd-win` でボードやプローブを WSL に接続し、すべて WSL 内でデバッグすることもできます。その場合は Linux 側で USB デバイスを開く権限も必要です。OpenOCD に同梱の udev ルールを入れてください（例: `sudo cp <openocd>/share/openocd/contrib/60-openocd.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger`）。入れていないと OpenOCD が `LIBUSB_ERROR_ACCESS` で失敗します。
 
 7. **トラブルシューティング**
    - arduino-cli の最新版が `?` と表示された場合は、GitHub API のレート制限に達した可能性があります。しばらく時間を空けて再試行してください。
@@ -447,7 +447,7 @@ emit_raw = true
 
 必要な環境とヒント:
 - OpenOCD がデバッグプローブを開ける必要があります。OpenOCD を同梱せず `PATH` 上のものを使う前提のコアもあります（例: `ch32-riscv-ug:ch32rv` は MounRiver Studio 付属の WCH 版 OpenOCD が必要）。開始前に確認し、見つからない場合は対処方法を表示します。`PATH` に追加する（追加後は VS Code を再起動）か、プラットフォームの `platform.local.txt` で `debug.server.openocd.path` を指定してください。
-- WSL ではデバッグを WSL 内で実行します。`usbipd` でのプローブ接続と必要な udev ルールは、WSL ガイドの手順 6 を参照してください。
+- WSL では、Windows のポートのボードやプローブは Windows のツールで、`usbipd` で WSL に接続したものは Linux のツールでデバッグします。WSL ガイドの手順 6 を参照してください。
 - VS Code が「Unable to start debugging」としか表示しない場合は、ターミナルパネルの **Arduino: Debug Build & Upload …** タスクの出力を確認してください。書き込みに失敗すると、デバッグは開始されません。
 - 周辺レジスタの表示には、コアが指定する SVD ファイル（`debug.svd_file`）を使います。Cortex-Debug は自身で表示します。Microsoft C/C++ デバッガーの場合は Peripheral Viewer 拡張機能（`mcu-debug.peripheral-viewer`）を入れてください。構成に書き込んだ `svdPath` を読み取って表示します。チップによっては SVD を同梱していないコアもあり（esp32 4.0.0 の ESP32-P4、`ch32-riscv-ug:ch32rv` など）、その場合はログに表示します。
 - プローブを接続したまま **Compile Sketch** や **Upload Sketch** を実行しても問題ありません。

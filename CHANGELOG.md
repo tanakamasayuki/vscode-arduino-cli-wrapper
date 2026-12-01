@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) In WSL, Debug now works with boards and probes attached to Windows: the sketch is built in WSL, and the upload, OpenOCD and GDB run on Windows. The Windows `gdb.exe` is driven by the Microsoft C/C++ debugger through a bridge that converts file paths between WSL and Windows. Previously Debug refused Windows ports in WSL.
+- (JA) WSL で、Windows につないだボードやデバッグプローブでも Debug を使えるようにしました。ビルドは WSL で行い、書き込み・OpenOCD・GDB は Windows で実行します。Windows の `gdb.exe` は、WSL と Windows のファイルのパスを変換する中継を通して Microsoft C/C++ デバッガーから操作します。これまでは WSL では Windows のポートでの Debug を受け付けていませんでした。
 - (EN) Debug with the Microsoft C/C++ debugger now resets and halts the board after connecting and runs from the start, like the Arduino IDE, so a breakpoint in `loop()` is hit on the first iteration. Previously it attached to the already running sketch, and the breakpoint was only hit after some iterations. GDB settings run before connecting and the platform's monitor commands after (`postRemoteConnectCommands`).
 - (JA) Microsoft C/C++ デバッガーでの Debug で、接続後にボードをリセットして停止させ、Arduino IDE と同じく最初から実行するようにしました。`loop()` のブレークポイントで 1 周目から止まります。これまでは動作中のスケッチに途中から接続していたため、何周かしてから止まっていました。GDB の設定は接続前に、プラットフォームの monitor コマンドは接続後（`postRemoteConnectCommands`）に実行します。
 

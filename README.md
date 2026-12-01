@@ -96,7 +96,7 @@ If Arduino CLI builds feel slow on Windows, you can offload compilation to a Lin
 
 6. **Upload Data and Debug notes**
    - Upload Data bridges both sides automatically: the filesystem image is built inside WSL, and when a Windows `COM` port is selected the extension runs `arduino-cli.exe --show-properties` and `esptool.exe` on Windows to program the board—no `usbipd` forwarding is required.
-   - `Arduino CLI: Debug` runs the debug task, OpenOCD and GDB inside WSL, so it cannot use ports or probes attached to Windows (the command tells you so before starting). Either attach the board or probe to WSL with `usbipd-win` and select its WSL port, or run Debug from a Windows (non-WSL) window. With `usbipd`, Linux also needs permission to open the USB device: install the udev rules shipped with OpenOCD (for example `sudo cp <openocd>/share/openocd/contrib/60-openocd.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger`), otherwise OpenOCD fails with `LIBUSB_ERROR_ACCESS`.
+   - `Arduino CLI: Debug` works with boards and probes attached to Windows too: the sketch is built in WSL, and the upload, OpenOCD and GDB run on Windows (the Windows `gdb.exe` is driven from WSL through a small bridge that converts file paths). The Windows-side daemon installs the tools the profile needs. Cortex-Debug is not used in this mode. You can also attach the board or probe to WSL with `usbipd-win` and debug entirely inside WSL; Linux then needs permission to open the USB device: install the udev rules shipped with OpenOCD (for example `sudo cp <openocd>/share/openocd/contrib/60-openocd.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger`), otherwise OpenOCD fails with `LIBUSB_ERROR_ACCESS`.
 
 7. **Troubleshooting tips**
    - If the latest arduino-cli version shows as `?`, the GitHub API rate limit was probably exceeded; retry later.
@@ -442,7 +442,7 @@ emit_raw = true
 
 Requirements and tips:
 - OpenOCD must be able to open the probe. Some cores do not ship OpenOCD and expect one on `PATH` (for example `ch32-riscv-ug:ch32rv`, which needs WCH's OpenOCD from MounRiver Studio). The command checks this before starting and tells you how to fix it: add OpenOCD to `PATH` (restart VS Code afterwards) or set `debug.server.openocd.path` in the platform's `platform.local.txt`.
-- In WSL, debugging runs inside WSL; see step 6 of the WSL guide for attaching probes with `usbipd` and the required udev rules.
+- In WSL, a board or probe on a Windows port is debugged with the Windows tools, and a board attached to WSL with `usbipd` with the Linux tools; see step 6 of the WSL guide.
 - If VS Code only reports “Unable to start debugging”, check the output of the **Arduino: Debug Build & Upload …** task in the Terminal panel; a failed upload stops the session before it starts.
 - Peripheral registers come from the SVD file named by the core (`debug.svd_file`). Cortex-Debug shows them itself; with the Microsoft C/C++ debugger, install the Peripheral Viewer extension (`mcu-debug.peripheral-viewer`), which reads the `svdPath` written to the configuration. Some cores do not ship an SVD for every chip (for example ESP32-P4 in esp32 4.0.0, or `ch32-riscv-ug:ch32rv`); the log says so.
 - Leaving the probe connected while running **Compile Sketch** or **Upload Sketch** is safe.
