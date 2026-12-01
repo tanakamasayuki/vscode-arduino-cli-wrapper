@@ -1643,12 +1643,11 @@ function activate(context) {
     .then(async (hasIno) => {
       if (!hasIno) return;
       await ensureManagedCli();
-      if (_isWslEnv) {
-        await ensureManagedWindowsCli();
-        // Start the Windows-side daemon in the background so the first Windows
-        // port list/monitor does not wait for its index initialization.
-        withWindowsInstance(() => { }).catch(() => { });
-      }
+      if (_isWslEnv) await ensureManagedWindowsCli();
+      // Start the daemon(s) and their board discovery in the background, so the first
+      // port list/monitor waits neither for index initialization nor for discovery
+      // (in WSL this includes the Windows-side daemon for COM ports).
+      boardsFeature.warmUpDiscovery().catch(() => { });
     })
     .catch(() => { });
   try {

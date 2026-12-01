@@ -22,6 +22,17 @@ module.exports = function createBoards($) {
     return '1000';
   }
 
+  /**
+   * Start board discovery in the daemon(s) ahead of the first port list, so that list
+   * already sees every port (discovery keeps running once started). Errors are ignored:
+   * the first real list falls back as usual.
+   */
+  async function warmUpDiscovery() {
+    const list = (client, instance) => client.unary('boardList', { instance, timeout: discoveryTimeout(client) });
+    await $.withDefaultInstance(list).catch(() => { });
+    if ($._isWslEnv) await $.withWindowsInstance(list).catch(() => { });
+  }
+
   async function listConnectedBoards() {
     const channel = $.getOutput();
     let boards;
@@ -363,6 +374,7 @@ module.exports = function createBoards($) {
 
   return {
     listConnectedBoards,
+    warmUpDiscovery,
     extractBoardsFromParsedList,
     commandListBoards,
     commandListAllBoards,
