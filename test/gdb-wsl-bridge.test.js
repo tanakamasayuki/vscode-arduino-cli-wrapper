@@ -28,3 +28,10 @@ test('Windows paths in GDB output are mapped back to WSL paths', () => {
   assert.equal(b.translateMiOutput(unc), '^done,fullname="/home/mt/s.ino"');
   assert.equal(b.translateMiOutput('~"text C:\\\\x"'), '~"text C:\\\\x"');
 });
+
+test('the end of the GDB session is detected so the Windows OpenOCD can be shut down', () => {
+  assert.equal(b.isGdbExit('1042-gdb-exit'), true);
+  assert.equal(b.isGdbExit('-gdb-exit'), true);
+  assert.equal(b.isGdbExit('12-gdb-set confirm off'), false);
+  assert.equal(b.isGdbExit('13-exec-continue'), false);
+});

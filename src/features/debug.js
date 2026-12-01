@@ -1062,6 +1062,9 @@ module.exports = function createDebug($) {
       cppdbgConfig.setupCommands = cppdbgCommands.setupCommands;
       cppdbgConfig.postRemoteConnectCommands = cppdbgCommands.postRemoteConnectCommands;
       cppdbgConfig.launchCompleteCommand = 'exec-continue';
+      // With plain "remote", GDB treats the threads vanishing at reset (FreeRTOS awareness
+      // in OpenOCD) as the target exiting, and cpptools aborts ("Failed to find thread 1").
+      cppdbgConfig.useExtendedRemote = true;
 
       // Cortex-Debug cannot drive the Windows GDB from WSL; use cppdbg there.
       const hasCortex = !windowsDebug && !!$.vscode.extensions.getExtension('marus25.cortex-debug');

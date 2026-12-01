@@ -72,6 +72,14 @@ function translateMiOutput(line) {
   });
 }
 
+/** Token for the injected shutdown command; cpptools ignores results it did not request. */
+const SHUTDOWN_TOKEN = 990001;
+
+/** True for the MI command cpptools sends to end the GDB session. */
+function isGdbExit(line) {
+  return /^\d*-gdb-exit\b/.test(String(line).trim());
+}
+
 function main(argv) {
   const [gdb, ...args] = argv;
   if (!gdb) {
@@ -81,9 +89,23 @@ function main(argv) {
   const child = cp.spawn(gdb, args, { stdio: ['pipe', 'pipe', 'inherit'] });
   const out = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
   out.on('line', (line) => { process.stdout.write(`${translateMiOutput(line.replace(/\r$/, ''))}\n`); });
+  // OpenOCD runs on Windows too; when the session ends, WSL cannot stop that process,
+  // so ask OpenOCD to shut down through GDB before GDB exits.
+  let shutdownSent = false;
+  const sendShutdown = () => {
+    if (shutdownSent) return;
+    shutdownSent = true;
+    try { child.stdin.write(`${SHUTDOWN_TOKEN}-interpreter-exec console "monitor shutdown"\n`); } catch (_) { /* gdb gone */ }
+  };
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-  rl.on('line', (line) => { child.stdin.write(`${translateMiLine(line)}\n`); });
-  rl.on('close', () => { try { child.stdin.end(); } catch (_) { /* gdb gone */ } });
+  rl.on('line', (line) => {
+    if (isGdbExit(line)) sendShutdown();
+    child.stdin.write(`${translateMiLine(line)}\n`);
+  });
+  rl.on('close', () => {
+    sendShutdown();
+    try { child.stdin.write('-gdb-exit\n'); child.stdin.end(); } catch (_) { /* gdb gone */ }
+  });
   child.stdin.on('error', () => { /* gdb exited */ });
   child.on('error', (err) => { process.stderr.write(`gdb-wsl-bridge: ${err.message}\n`); process.exit(1); });
   // Exit once GDB has exited and its remaining output has been forwarded.
@@ -98,4 +120,4 @@ function main(argv) {
 
 if (require.main === module) main(process.argv.slice(2));
 
-module.exports = { toWindowsPath, toWslPath, translateMiLine, translateMiOutput, quoteMi, unquoteMi };
+module.exports = { toWindowsPath, toWslPath, translateMiLine, translateMiOutput, quoteMi, unquoteMi, isGdbExit, SHUTDOWN_TOKEN };
