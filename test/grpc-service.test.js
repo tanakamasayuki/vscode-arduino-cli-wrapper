@@ -183,3 +183,34 @@ test('forgetInstances drops matching instances and destroys them on the daemon',
   assert.equal((await svc.getInstance()).instance.id, def.instance.id);
   assert.notEqual((await svc.getInstance({ profile: 'p', sketchPath: '/s' })).instance.id, prof.instance.id);
 });
+
+test('a profile instance is rebuilt when sketch.yaml changed, without a file watcher', async (t) => {
+  const state = { created: 0, inits: [], destroyed: [] };
+  const handlers = coreHandlers(state);
+  handlers.Destroy = (call, cb) => { state.destroyed.push(call.request.instance.id); cb(null, {}); };
+  const server = await startFakeServer(handlers);
+  t.after(server.close);
+  const files = { '/mnt/c/s/sketch.yaml': { mtimeMs: 1, size: 10 } };
+  const statted = [];
+  const stat = async (file) => {
+    statted.push(file);
+    if (!files[file]) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return files[file];
+  };
+  // Windows daemon from WSL: the daemon's sketch path is mapped before reading the file.
+  const svc = new ArduinoService({ resolveExe: () => 'arduino-cli', createDaemon: fakeDaemonFactory(server.address, []), stat, toLocalPath: (p) => p.replace(/^C:\\/, '/mnt/c/').replace(/\\/g, '/') });
+  t.after(() => svc.dispose());
+  const sel = { profile: 'p', sketchPath: 'C:\\s' };
+  const first = await svc.getInstance(sel);
+  assert.equal((await svc.getInstance(sel)).instance.id, first.instance.id);
+  assert.ok(statted.includes('/mnt/c/s/sketch.yaml'));
+  files['/mnt/c/s/sketch.yaml'] = { mtimeMs: 2, size: 12 };
+  const second = await svc.getInstance(sel);
+  assert.notEqual(second.instance.id, first.instance.id);
+  assert.deepEqual(state.destroyed, [first.instance.id]);
+  assert.equal(state.inits.filter(r => r.profile === 'p').length, 2);
+  // The default instance does not look at sketch.yaml.
+  const before = statted.length;
+  await svc.getInstance();
+  assert.equal(statted.length, before);
+});

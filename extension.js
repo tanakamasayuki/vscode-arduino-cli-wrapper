@@ -1226,7 +1226,9 @@ async function getWindowsArduinoService() {
     windowsArduinoService = new ArduinoService({
       resolveExe: () => windowsServiceExe,
       resolveProtoRoot: () => arduinoProto.resolveProtoRoot([getManagedProtoRoot()]),
-      createTunnel: (address) => createWindowsRelay(address, { onLog: (text) => getOutput().appendLine(`[windows-relay] ${String(text).trim()}`) })
+      createTunnel: (address) => createWindowsRelay(address, { onLog: (text) => getOutput().appendLine(`[windows-relay] ${String(text).trim()}`) }),
+      // Profile sketch paths are Windows paths; read their sketch.yaml through /mnt or \\wsl.localhost.
+      toLocalPath: (p) => require('./src/debug/gdb-wsl-bridge').toWslPath(p)
     });
     windowsArduinoService.on('exit', (info) => {
       if (!info || info.expected) return;

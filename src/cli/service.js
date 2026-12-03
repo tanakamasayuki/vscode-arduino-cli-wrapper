@@ -1,6 +1,8 @@
 'use strict';
 // Manages one arduino-cli daemon, its gRPC client and the instances created on it.
 const { EventEmitter } = require('events');
+const fsp = require('fs').promises;
+const path = require('path');
 const { ArduinoDaemon } = require('./daemon');
 const { ArduinoClient } = require('./client');
 const protoModule = require('./proto');
@@ -37,8 +39,11 @@ class ArduinoService extends EventEmitter {
    * @param {(address: string, proto: object) => ArduinoClient} [options.createClient]
    * @param {(address: string) => Promise<{address: string, close: () => void}>} [options.createTunnel]
    *   optional relay between the daemon address and the client (Windows daemon from WSL)
+   * @param {(daemonPath: string) => string} [options.toLocalPath] maps a sketch path the
+   *   daemon uses to one this process can read (Windows daemon from WSL)
+   * @param {(file: string) => Promise<{mtimeMs: number, size: number}>} [options.stat]
    */
-  constructor({ resolveExe, resolveGlobalArgs = () => [], resolveProtoRoot = () => protoModule.BUNDLED_PROTO_ROOT, createDaemon, createClient, createTunnel } = {}) {
+  constructor({ resolveExe, resolveGlobalArgs = () => [], resolveProtoRoot = () => protoModule.BUNDLED_PROTO_ROOT, createDaemon, createClient, createTunnel, toLocalPath = (p) => p, stat = (file) => fsp.stat(file) } = {}) {
     super();
     this.resolveExe = resolveExe;
     this.resolveGlobalArgs = resolveGlobalArgs;
@@ -51,6 +56,10 @@ class ArduinoService extends EventEmitter {
     this.client = null;
     this.signature = '';
     this.instances = new Map();
+    this.toLocalPath = toLocalPath;
+    this.stat = stat;
+    /** sketch.yaml stamp each profile instance was initialized with (key -> stamp). */
+    this.profileStamps = new Map();
     this.connectPromise = null;
     this.crashes = [];
     this.disposed = false;
@@ -117,6 +126,7 @@ class ArduinoService extends EventEmitter {
     this.tunnel = null;
     this.daemon = null;
     this.instances.clear();
+    this.profileStamps.clear();
   }
 
   /**
@@ -127,7 +137,15 @@ class ArduinoService extends EventEmitter {
   async getInstance(selector = {}, { onProgress } = {}) {
     const client = await this.getClient();
     const key = instanceKey(selector);
-    if (this.instances.has(key)) return this.instances.get(key);
+    // A profile instance keeps the sketch.yaml it was initialized with; when the file
+    // changed since (edited, versions updated), build a new one. File watchers are not
+    // relied on: they miss changes, for example on /mnt/c from WSL.
+    const stamp = selector.profile ? await this.sketchYamlStamp(selector.sketchPath) : '';
+    if (this.instances.has(key)) {
+      if (!selector.profile || this.profileStamps.get(key) === stamp) return this.instances.get(key);
+      await this.forgetInstances((k) => k === key);
+    }
+    if (selector.profile) this.profileStamps.set(key, stamp);
     const pending = (async () => {
       const { instance } = await client.unary('create', {});
       const result = await this.runInit(client, instance, selector, onProgress);
@@ -140,6 +158,20 @@ class ArduinoService extends EventEmitter {
       if (this.instances.get(key) === pending) this.instances.delete(key);
       throw err;
     }
+  }
+
+  /** Modification stamp of a sketch's sketch.yaml (or sketch.yml); '' when unreadable. */
+  async sketchYamlStamp(sketchPath) {
+    if (!sketchPath) return '';
+    let dir = sketchPath;
+    try { dir = this.toLocalPath(sketchPath) || sketchPath; } catch (_) { /* keep as is */ }
+    for (const name of ['sketch.yaml', 'sketch.yml']) {
+      try {
+        const st = await this.stat(path.join(dir, name));
+        return `${name}:${st.mtimeMs}:${st.size}`;
+      } catch (_) { /* try the next name */ }
+    }
+    return '';
   }
 
   async runInit(client, instance, selector, onProgress) {
@@ -170,6 +202,7 @@ class ArduinoService extends EventEmitter {
       try {
         const entry = await pending;
         const [profile, sketchPath] = key === '|' ? ['', ''] : key.split('|');
+        if (profile) this.profileStamps.set(key, await this.sketchYamlStamp(sketchPath));
         const result = await this.runInit(client, entry.instance, { profile, sketchPath });
         this.instances.set(key, Promise.resolve({ instance: entry.instance, ...result }));
       } catch (_) {
@@ -188,6 +221,7 @@ class ArduinoService extends EventEmitter {
     for (const [key, pending] of this.instances) {
       if (!filter(key)) continue;
       this.instances.delete(key);
+      this.profileStamps.delete(key);
       victims.push(pending);
     }
     if (!client) return victims.length;
