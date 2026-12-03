@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+
+## 2.0.3
 - (EN) In WSL, updating the indexes (Update Index, the daily automatic update, Version Check, Build Check and Command Center) now also updates the Windows arduino-cli's indexes, which are used for Windows ports. Only the WSL indexes were updated, so after Version Check suggested a newer platform, uploading or debugging through a Windows port failed because the Windows side did not know that version. The running daemons now also reload their indexes after a CLI fallback update.
 - (JA) WSL で、インデックスの更新（Update Index、1 日 1 回の自動更新、バージョンチェック、Build Check、Command Center）のときに、Windows のポートで使う Windows 側の arduino-cli のインデックスも更新するようにしました。これまでは WSL 側だけを更新していたため、バージョンチェックで新しいプラットフォームに上げると、Windows 側がそのバージョンを知らず、Windows のポートでの書き込みやデバッグが失敗していました。CLI 実行で更新した場合も、動作中の daemon にインデックスを読み直させます。
 - (EN) Fixed builds and other daemon operations using an outdated sketch.yaml (for example an old library version after editing the profile). The daemon kept the profile as first loaded when the file-change notification did not arrive, which happens for folders under `/mnt/c` in WSL. The extension now checks sketch.yaml's modification time before each use and reloads the profile when it changed.
