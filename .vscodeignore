@@ -14,6 +14,7 @@ images/icon_big.png
 *.txt
 *.bat
 .gitignore
+.npmrc
 temp
 AGENTS.md
 .*/

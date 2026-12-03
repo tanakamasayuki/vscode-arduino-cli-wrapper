@@ -365,6 +365,8 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
+    "preversion": "node scripts/changelog-release.js --check",
+    "version": "node scripts/changelog-release.js && git add CHANGELOG.md",
     "check": "node scripts/check-syntax.js && npm test"
   }
 }
