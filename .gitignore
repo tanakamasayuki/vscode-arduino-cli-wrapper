@@ -6,3 +6,4 @@ temp
 .arduino-cli-flags
 .*
 node_modules/
+!.npmrc
