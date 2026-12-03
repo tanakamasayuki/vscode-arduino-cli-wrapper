@@ -361,7 +361,7 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "jsdom": "24.1.3"
+    "jsdom": "29.1.1"
   },
   "scripts": {
     "test": "node --test test/*.test.js",
