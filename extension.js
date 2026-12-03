@@ -1442,7 +1442,12 @@ async function runArduinoCliUpdate(options = {}) {
       const msg = grpcErr && grpcErr.message ? grpcErr.message : String(grpcErr || 'unknown');
       getOutput().appendLine(t('daemonFallback', { op: 'update', msg }));
     }
-    if (!updated) await runCli(['update']);
+    if (!updated) {
+      await runCli(['update']);
+      // A daemon that is running keeps the indexes it loaded; let it read the new ones.
+      if (arduinoService) await arduinoService.reloadInstances().catch(() => { });
+      if (_isWslEnv) await updateWindowsIndexes(getOutput());
+    }
     await storeAutoUpdateTimestamp(Date.now());
     return true;
   } catch (err) {
@@ -1456,17 +1461,10 @@ async function runArduinoCliUpdate(options = {}) {
   }
 }
 
-/**
- * `arduino-cli update` over gRPC: UpdateIndex + UpdateLibrariesIndex, then
- * reload existing instances so they see the new indexes.
- * Throws with `indexFailed = true` when an index could not be downloaded.
- */
-async function updateIndexesViaGrpc({ quiet = false } = {}) {
-  const channel = getOutput();
-  if (!quiet) channel.show();
-  channel.appendLine(`${ANSI.cyan}$ arduino-cli update (gRPC)${ANSI.reset}`);
+/** UpdateIndex + UpdateLibrariesIndex on one daemon; returns the index reports. */
+async function streamIndexUpdate(withInstance, channel) {
   const reports = [];
-  await withDefaultInstance(async (client, instance) => {
+  await withInstance(async (client, instance) => {
     const state = {};
     const onData = (msg) => {
       const line = grpcProgress.formatDownloadProgress(msg && msg.downloadProgress, state);
@@ -1479,8 +1477,54 @@ async function updateIndexesViaGrpc({ quiet = false } = {}) {
     await client.serverStream('updateIndex', { instance }, { onData });
     await client.serverStream('updateLibrariesIndex', { instance }, { onData });
   });
+  return reports;
+}
+
+/**
+ * Update the Windows arduino-cli's indexes from WSL: the Windows daemon when it can be
+ * used, otherwise `arduino-cli.exe update`. Failures are reported, not thrown (the WSL
+ * indexes are already up to date).
+ */
+async function updateWindowsIndexes(channel) {
+  channel.appendLine(`${ANSI.cyan}$ arduino-cli.exe update (gRPC, Windows)${ANSI.reset}`);
+  try {
+    let reports = null;
+    try {
+      reports = await streamIndexUpdate((fn) => withWindowsInstance(fn), channel);
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err || 'unknown');
+      channel.appendLine(t('daemonFallback', { op: 'update (Windows)', msg }));
+    }
+    if (reports) {
+      for (const line of grpcProgress.formatIndexReports(reports)) channel.appendLine(line);
+      if (windowsArduinoService) await windowsArduinoService.reloadInstances();
+      if (grpcProgress.hasFailedIndex(reports)) channel.appendLine(t('indexUpdateWindowsFailed', { msg: t('indexUpdateFailed') }));
+      return;
+    }
+    const result = await runWindowsCli(['update']);
+    if (result && typeof result.code === 'number' && result.code !== 0) throw new Error(`exit ${result.code}`);
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err || 'unknown');
+    channel.appendLine(t('indexUpdateWindowsFailed', { msg }));
+  }
+}
+
+/**
+ * `arduino-cli update` over gRPC: UpdateIndex + UpdateLibrariesIndex, then
+ * reload existing instances so they see the new indexes (in WSL, also on Windows).
+ * Throws with `indexFailed = true` when an index could not be downloaded.
+ */
+async function updateIndexesViaGrpc({ quiet = false } = {}) {
+  const channel = getOutput();
+  if (!quiet) channel.show();
+  channel.appendLine(`${ANSI.cyan}$ arduino-cli update (gRPC)${ANSI.reset}`);
+  const reports = await streamIndexUpdate(withDefaultInstance, channel);
   for (const line of grpcProgress.formatIndexReports(reports)) channel.appendLine(line);
   await getArduinoService().reloadInstances();
+  // In WSL, Windows ports are handled by the Windows arduino-cli, which has its own
+  // indexes (%LOCALAPPDATA%\Arduino15). Keep them in step, or a profile using a newer
+  // platform than the Windows index knows fails to upload or debug.
+  if (_isWslEnv) await updateWindowsIndexes(channel);
   if (grpcProgress.hasFailedIndex(reports)) {
     const err = new Error(t('indexUpdateFailed'));
     err.indexFailed = true;
