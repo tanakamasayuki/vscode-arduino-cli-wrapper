@@ -386,25 +386,19 @@ module.exports = function createExamples($) {
         try { await $.vscode.workspace.fs.rename(oldPath, newPath, { overwrite: false }); } catch { }
       }
     } catch { }
-    // Also copy the sketch.yaml used by the current project into the copied example
+    // Give the copied example the current project's sketch.yaml so it builds with the
+    // same profiles. An example that ships its own sketch.yaml keeps it unchanged.
     try {
-      let sketchDir = await $.detectSketchDirForStatus();
-      if (!sketchDir) {
-        const inoPick = await $.pickInoFromWorkspace();
-        if (inoPick) sketchDir = path.dirname(inoPick);
-      }
-      if (sketchDir) {
-        const yamlSrc = $.vscode.Uri.file(path.join(sketchDir, 'sketch.yaml'));
-        if (await $.pathExists(yamlSrc)) {
-          const yamlDstDefault = $.vscode.Uri.file(path.join(destDir, 'sketch.yaml'));
-          if (!(await $.pathExists(yamlDstDefault))) {
-            const data = await $.vscode.workspace.fs.readFile(yamlSrc);
-            await $.vscode.workspace.fs.writeFile(yamlDstDefault, data);
-          } else {
-            const yamlDstAlt = $.vscode.Uri.file(path.join(destDir, 'sketch.project.yaml'));
-            const data = await $.vscode.workspace.fs.readFile(yamlSrc);
-            await $.vscode.workspace.fs.writeFile(yamlDstAlt, data);
-          }
+      const yamlDst = $.vscode.Uri.file(path.join(destDir, 'sketch.yaml'));
+      if (!(await $.pathExists(yamlDst))) {
+        let sketchDir = await $.detectSketchDirForStatus();
+        if (!sketchDir) {
+          const inoPick = await $.pickInoFromWorkspace();
+          if (inoPick) sketchDir = path.dirname(inoPick);
+        }
+        const yamlSrc = sketchDir ? $.vscode.Uri.file(path.join(sketchDir, 'sketch.yaml')) : null;
+        if (yamlSrc && await $.pathExists(yamlSrc)) {
+          await $.vscode.workspace.fs.writeFile(yamlDst, await $.vscode.workspace.fs.readFile(yamlSrc));
         }
       }
     } catch { }

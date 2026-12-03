@@ -17,6 +17,8 @@
 - (JA) WSL で、インデックスの更新（Update Index、1 日 1 回の自動更新、バージョンチェック、Build Check、Command Center）のときに、Windows のポートで使う Windows 側の arduino-cli のインデックスも更新するようにしました。これまでは WSL 側だけを更新していたため、バージョンチェックで新しいプラットフォームに上げると、Windows 側がそのバージョンを知らず、Windows のポートでの書き込みやデバッグが失敗していました。CLI 実行で更新した場合も、動作中の daemon にインデックスを読み直させます。
 - (EN) Fixed builds and other daemon operations using an outdated sketch.yaml (for example an old library version after editing the profile). The daemon kept the profile as first loaded when the file-change notification did not arrive, which happens for folders under `/mnt/c` in WSL. The extension now checks sketch.yaml's modification time before each use and reloads the profile when it changed.
 - (JA) ビルドなど daemon を使う操作が、古い sketch.yaml の内容で行われる不具合を修正しました（プロファイルを編集しても、以前のライブラリのバージョンでビルドされるなど）。ファイルの変更の通知が届かない場合（WSL の `/mnt/c` 以下のフォルダーなど）、daemon が最初に読み込んだプロファイルを使い続けていました。使う前に毎回 sketch.yaml の更新日時を確かめ、変わっていればプロファイルを読み込み直します。
+- (EN) "Copy to project /examples" no longer writes `sketch.project.yaml`. An example that ships its own `sketch.yaml` keeps it; the project's `sketch.yaml` is copied only when the example has none. arduino-cli never read `sketch.project.yaml`.
+- (JA) 「プロジェクトの /examples にコピー」で `sketch.project.yaml` を作らないようにしました。例が自分の `sketch.yaml` を持っていればそれを使い、持っていない場合だけプロジェクトの `sketch.yaml` をコピーします。`sketch.project.yaml` は arduino-cli が読まないファイルでした。
 
 ## 2.0.1
 - (EN) Debug now passes the SVD file to the Microsoft C/C++ configuration as well (`svdPath`), so the Peripheral Viewer extension shows peripheral registers with cppdbg too. An SVD that the core names but does not ship is reported in the log instead of being written.
