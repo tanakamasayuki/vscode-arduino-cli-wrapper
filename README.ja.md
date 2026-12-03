@@ -518,14 +518,24 @@ clangd などの設定で `<ワークスペース>/.vscode/compile_commands.json
 
 VSIX をローカルで作成し、Visual Studio Marketplace の管理画面から手動でアップロードします。以下はリポジトリのルートで実行します。
 
-1. `package.json` と `package-lock.json` のバージョンを公開する版にそろえ、`CHANGELOG.md` の `Unreleased` の変更をその版の節へ移します。変更履歴は英語、日本語の順で記載します。依存を導入し、チェックを実行します。
+1. 作業ツリーに未コミットの変更がなく、`CHANGELOG.md` の `## Unreleased` に変更が書かれていることを確認します（変更履歴は英語、日本語の順で記載します）。lock どおりに依存を導入し、チェックを実行します。
 
    ```sh
    npm ci
    npm run check
    ```
 
-2. vsce のバージョンとパッケージ対象ファイルを確認し、VSIX を作成します。
+   `package-lock.json` が `package.json` と合っていないと `npm ci` が失敗し、`npm test` も同じ点を確認します。依存の追加や更新は `npm install <パッケージ>` で行い（`.npmrc` によりバージョンは完全に固定されます）、`package.json` と `package-lock.json` を一緒にコミットします。
+
+2. `npm version` でバージョンを上げます。
+
+   ```sh
+   npm version patch   # minor / major / 2.1.0 なども指定できます
+   ```
+
+   `package.json` と `package-lock.json` のバージョンを書き換え、`CHANGELOG.md` の `## Unreleased` の下にその版の見出しを追加し（`Unreleased` にためた変更がその版の内容になります）、`vX.Y.Z` としてコミットしてタグ `vX.Y.Z` を作ります。`## Unreleased` に変更がない場合や、未コミットの変更がある場合は、何も変えずに止まります。準備ができたら `git push --follow-tags` で push します。
+
+3. vsce のバージョンとパッケージ対象ファイルを確認し、VSIX を作成します。
 
    ```sh
    npx @vscode/vsce --version
@@ -535,7 +545,7 @@ VSIX をローカルで作成し、Visual Studio Marketplace の管理画面か�
 
    `ls` で実行時に必要なモジュールや HTML が含まれ、不要なファイルが除外されていることを確認します。対象ファイルは `.vscodeignore` で調整します。`package` は `vscode-arduino-cli-wrapper-<version>.vsix` を生成します。
 
-3. [Publisher 管理画面（tanakamasayuki）](https://marketplace.visualstudio.com/manage/publishers/tanakamasayuki) にサインインし、対象拡張の更新操作から生成した VSIX をアップロードします。公開後に Marketplace に表示されるバージョンを確認します。
+4. [Publisher 管理画面（tanakamasayuki）](https://marketplace.visualstudio.com/manage/publishers/tanakamasayuki) にサインインし、対象拡張の更新操作から生成した VSIX をアップロードします。公開後に Marketplace に表示されるバージョンを確認します。
 
 ## ライセンス
 

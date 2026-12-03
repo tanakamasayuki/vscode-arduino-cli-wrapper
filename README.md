@@ -513,14 +513,24 @@ Point clangd or other tools to `<workspace>/.vscode/compile_commands.json` and t
 
 Build a VSIX locally, then upload it manually through the Visual Studio Marketplace management page. Run the commands below from the repository root.
 
-1. Set the release version in `package.json` and `package-lock.json`, and move the `Unreleased` changes in `CHANGELOG.md` into that version's section. Write English entries before their Japanese counterparts. Install dependencies and run the checks.
+1. Make sure the working tree is clean and `## Unreleased` in `CHANGELOG.md` lists the changes (English entry first, then Japanese). Install dependencies exactly as locked and run the checks.
 
    ```sh
    npm ci
    npm run check
    ```
 
-2. Check the vsce version and packaged file list, then build the VSIX.
+   `npm ci` fails when `package-lock.json` does not match `package.json`, and `npm test` checks the same. Add or update dependencies with `npm install <package>` (`.npmrc` pins the exact version) and commit `package.json` together with `package-lock.json`.
+
+2. Raise the version with `npm version`.
+
+   ```sh
+   npm version patch   # or minor / major / 2.1.0
+   ```
+
+   This updates the version in `package.json` and `package-lock.json`, adds the version heading below `## Unreleased` in `CHANGELOG.md` (the entries collected there become the release's entries), commits as `vX.Y.Z` and creates the tag `vX.Y.Z`. It stops without changing anything when `## Unreleased` has no entries or the working tree has uncommitted changes. Push with `git push --follow-tags` when ready.
+
+3. Check the vsce version and packaged file list, then build the VSIX.
 
    ```sh
    npx @vscode/vsce --version
@@ -530,7 +540,7 @@ Build a VSIX locally, then upload it manually through the Visual Studio Marketpl
 
    Use `ls` to confirm that required runtime modules and HTML files are included and unnecessary files are excluded. Adjust `.vscodeignore` as needed. `package` produces `vscode-arduino-cli-wrapper-<version>.vsix`.
 
-3. Sign in to the [publisher management page (tanakamasayuki)](https://marketplace.visualstudio.com/manage/publishers/tanakamasayuki) and upload the generated VSIX through the existing extension's update action. After publication, confirm the version shown in Marketplace.
+4. Sign in to the [publisher management page (tanakamasayuki)](https://marketplace.visualstudio.com/manage/publishers/tanakamasayuki) and upload the generated VSIX through the existing extension's update action. After publication, confirm the version shown in Marketplace.
 
 ## License
 
