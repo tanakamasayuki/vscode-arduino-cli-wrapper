@@ -7,6 +7,8 @@
 - (JA) ビルドなど daemon を使う操作が、古い sketch.yaml の内容で行われる不具合を修正しました（プロファイルを編集しても、以前のライブラリのバージョンでビルドされるなど）。ファイルの変更の通知が届かない場合（WSL の `/mnt/c` 以下のフォルダーなど）、daemon が最初に読み込んだプロファイルを使い続けていました。使う前に毎回 sketch.yaml の更新日時を確かめ、変わっていればプロファイルを読み込み直します。
 - (EN) "Copy to project /examples" no longer writes `sketch.project.yaml`. An example that ships its own `sketch.yaml` keeps it; the project's `sketch.yaml` is copied only when the example has none. arduino-cli never read `sketch.project.yaml`.
 - (JA) 「プロジェクトの /examples にコピー」で `sketch.project.yaml` を作らないようにしました。例が自分の `sketch.yaml` を持っていればそれを使い、持っていない場合だけプロジェクトの `sketch.yaml` をコピーします。`sketch.project.yaml` は arduino-cli が読まないファイルでした。
+- (EN) The daemons now notice platforms, tools, libraries and indexes changed outside the extension (Arduino IDE, a terminal arduino-cli) and reload them, checking at most every 3 seconds when used. Previously a platform installed that way stayed unknown until VS Code was reloaded; for example, in WSL the ch32rv ports (`ch32rv-hid://…`) on Windows did not appear after installing `ch32-riscv-ug:ch32rv` 0.29.0 on Windows.
+- (JA) 拡張機能の外（Arduino IDE やターミナルの arduino-cli）でプラットフォーム・ツール・ライブラリ・インデックスが変わったことを daemon が検知し、読み込み直すようにしました（使うときに最大 3 秒に 1 回確認します）。これまではそのようにインストールしたプラットフォームを、VS Code を読み込み直すまで認識しませんでした。たとえば WSL で、Windows に `ch32-riscv-ug:ch32rv` 0.29.0 をインストールしても、Windows 側の ch32rv のポート（`ch32rv-hid://…`）が表示されませんでした。
 
 ## 2.0.2
 - (EN) Debug now passes the selected port when asking arduino-cli for the debug configuration, so `{debug.port}` in the platform's settings is filled (for example `ch32rv:probe={debug.port}` selects the probe instead of relying on a single attached one).

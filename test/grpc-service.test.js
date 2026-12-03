@@ -214,3 +214,44 @@ test('a profile instance is rebuilt when sketch.yaml changed, without a file wat
   await svc.getInstance();
   assert.equal(statted.length, before);
 });
+
+test('instances are reloaded when platforms are installed outside the daemon', async (t) => {
+  const state = { created: 0, inits: [] };
+  const handlers = coreHandlers(state);
+  handlers.SettingsGetValue = (call, cb) => cb(null, { encodedValue: JSON.stringify(call.request.key === 'directories.data' ? 'C:\\A15' : 'C:\\Docs') });
+  const server = await startFakeServer(handlers);
+  t.after(server.close);
+  const tree = { '/mnt/c/A15': ['package_index.json', 'packages'], '/mnt/c/A15/packages': ['ch32'], '/mnt/c/A15/packages/ch32/hardware': ['ch32rv'], '/mnt/c/A15/packages/ch32/tools': [] };
+  const mtimes = { '/mnt/c/A15/packages/ch32/hardware/ch32rv': 1 };
+  const svc = new ArduinoService({
+    resolveExe: () => 'arduino-cli',
+    createDaemon: fakeDaemonFactory(server.address, []),
+    toLocalPath: (p) => p.replace(/^C:\\/, '/mnt/c/').replace(/\\/g, '/'),
+    readdir: async (dir) => { if (!tree[dir]) throw new Error('ENOENT'); return tree[dir].slice(); },
+    stat: async (file) => ({ mtimeMs: mtimes[file] || 0, size: 0 }),
+    installStateIntervalMs: 1
+  });
+  t.after(() => svc.dispose());
+  const changed = [];
+  svc.on('installChanged', () => changed.push(1));
+  const first = await svc.getInstance();
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(await svc.getInstance(), await svc.getInstance());
+  assert.equal(state.inits.length, 1);
+  // A new platform version appears (installed by the Arduino IDE, for example).
+  mtimes['/mnt/c/A15/packages/ch32/hardware/ch32rv'] = 2;
+  await new Promise(r => setTimeout(r, 5));
+  const second = await svc.getInstance();
+  assert.equal(changed.length, 1);
+  assert.equal(state.inits.length, 2);
+  assert.equal(second.instance.id, first.instance.id);
+  // A new object, so "discovery already running" bookkeeping starts over.
+  assert.notEqual(second.instance, first.instance);
+  // Our own reload (after an update) does not trigger a second one.
+  mtimes['/mnt/c/A15/packages/ch32/hardware/ch32rv'] = 3;
+  await svc.reloadInstances();
+  await new Promise(r => setTimeout(r, 5));
+  await svc.getInstance();
+  assert.equal(changed.length, 1);
+  assert.equal(state.inits.length, 3);
+});

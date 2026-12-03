@@ -12,13 +12,17 @@ module.exports = function createBoards($) {
    * List connected boards using `arduino-cli board list --format json`.
    * Supports multiple JSON formats emitted by different CLI versions.
    */
-  /** Clients whose daemon already runs board discovery (it keeps running once started). */
-  const discoveringClients = new WeakSet();
+  /**
+   * Instances whose board discovery is already running (it keeps running once started).
+   * Keyed on the instance object: reloading an instance restarts its discoveries and
+   * hands out a new object, so the next list waits for discovery again.
+   */
+  const discoveringInstances = new WeakSet();
 
-  /** 1 s discovery (CLI default) on the first call per daemon connection, then none. */
-  function discoveryTimeout(client) {
-    if (client && typeof client === 'object' && discoveringClients.has(client)) return '0';
-    if (client && typeof client === 'object') discoveringClients.add(client);
+  /** 1 s discovery (CLI default) on the first call per instance, then none. */
+  function discoveryTimeout(instance) {
+    if (instance && typeof instance === 'object' && discoveringInstances.has(instance)) return '0';
+    if (instance && typeof instance === 'object') discoveringInstances.add(instance);
     return '1000';
   }
 
@@ -28,7 +32,7 @@ module.exports = function createBoards($) {
    * the first real list falls back as usual.
    */
   async function warmUpDiscovery() {
-    const list = (client, instance) => client.unary('boardList', { instance, timeout: discoveryTimeout(client) });
+    const list = (client, instance) => client.unary('boardList', { instance, timeout: discoveryTimeout(instance) });
     await $.withDefaultInstance(list).catch(() => { });
     if ($._isWslEnv) await $.withWindowsInstance(list).catch(() => { });
   }
@@ -39,7 +43,7 @@ module.exports = function createBoards($) {
     let parsed = null;
     try {
       // gRPC BoardList (1 s discovery, same as the CLI default).
-      const response = await $.withDefaultInstance((client, instance) => client.unary('boardList', { instance, timeout: discoveryTimeout(client) }));
+      const response = await $.withDefaultInstance((client, instance) => client.unary('boardList', { instance, timeout: discoveryTimeout(instance) }));
       parsed = $.grpcConvert.boardListToCliJson(response);
     } catch (err) {
       const msg = err && err.message ? err.message : String(err || 'unknown');
@@ -71,7 +75,7 @@ module.exports = function createBoards($) {
         let winParsed = null;
         try {
           // Resident Windows daemon (through the WSL relay); avoids the CLI start-up per call.
-          const response = await $.withWindowsInstance((client, instance) => client.unary('boardList', { instance, timeout: discoveryTimeout(client) }));
+          const response = await $.withWindowsInstance((client, instance) => client.unary('boardList', { instance, timeout: discoveryTimeout(instance) }));
           winParsed = $.grpcConvert.boardListToCliJson(response);
         } catch (err) {
           const msg = err && err.message ? err.message : String(err || 'unknown');

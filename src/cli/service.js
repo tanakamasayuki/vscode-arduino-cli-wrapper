@@ -42,8 +42,11 @@ class ArduinoService extends EventEmitter {
    * @param {(daemonPath: string) => string} [options.toLocalPath] maps a sketch path the
    *   daemon uses to one this process can read (Windows daemon from WSL)
    * @param {(file: string) => Promise<{mtimeMs: number, size: number}>} [options.stat]
+   * @param {(dir: string) => Promise<string[]>} [options.readdir]
+   * @param {number} [options.installStateIntervalMs] how often installed platforms,
+   *   tools, libraries and indexes are checked for changes made outside this daemon
    */
-  constructor({ resolveExe, resolveGlobalArgs = () => [], resolveProtoRoot = () => protoModule.BUNDLED_PROTO_ROOT, createDaemon, createClient, createTunnel, toLocalPath = (p) => p, stat = (file) => fsp.stat(file) } = {}) {
+  constructor({ resolveExe, resolveGlobalArgs = () => [], resolveProtoRoot = () => protoModule.BUNDLED_PROTO_ROOT, createDaemon, createClient, createTunnel, toLocalPath = (p) => p, stat = (file) => fsp.stat(file), readdir = (dir) => fsp.readdir(dir), installStateIntervalMs = 3000 } = {}) {
     super();
     this.resolveExe = resolveExe;
     this.resolveGlobalArgs = resolveGlobalArgs;
@@ -60,6 +63,12 @@ class ArduinoService extends EventEmitter {
     this.stat = stat;
     /** sketch.yaml stamp each profile instance was initialized with (key -> stamp). */
     this.profileStamps = new Map();
+    this.readdir = readdir;
+    this.installStateIntervalMs = installStateIntervalMs;
+    this.installDirs = null;
+    this.installStamp = null;
+    this.installCheckedAt = 0;
+    this.installCheck = null;
     this.connectPromise = null;
     this.crashes = [];
     this.disposed = false;
@@ -127,6 +136,8 @@ class ArduinoService extends EventEmitter {
     this.daemon = null;
     this.instances.clear();
     this.profileStamps.clear();
+    this.installStamp = null;
+    this.installDirs = null;
   }
 
   /**
@@ -136,6 +147,7 @@ class ArduinoService extends EventEmitter {
    */
   async getInstance(selector = {}, { onProgress } = {}) {
     const client = await this.getClient();
+    await this.reloadIfInstallChanged(client);
     const key = instanceKey(selector);
     // A profile instance keeps the sketch.yaml it was initialized with; when the file
     // changed since (edited, versions updated), build a new one. File watchers are not
@@ -158,6 +170,64 @@ class ArduinoService extends EventEmitter {
       if (this.instances.get(key) === pending) this.instances.delete(key);
       throw err;
     }
+  }
+
+  /**
+   * Instances keep the platforms, tools, libraries and indexes they loaded. When those
+   * change outside this daemon (Arduino IDE, a terminal arduino-cli, another window),
+   * reload the instances so new platforms and their discoveries are used. Checked at
+   * most every `installStateIntervalMs`; errors only skip the check.
+   */
+  async reloadIfInstallChanged(client) {
+    if (!(this.installStateIntervalMs > 0)) return;
+    if (this.installCheck) return this.installCheck;
+    if (Date.now() - this.installCheckedAt < this.installStateIntervalMs) return;
+    this.installCheck = (async () => {
+      try {
+        const stamp = await this.installStateStamp(client);
+        if (this.installStamp !== null && stamp !== this.installStamp && this.instances.size) {
+          this.emit('installChanged');
+          await this.reloadInstances();
+        }
+        this.installStamp = stamp;
+      } catch (_) { /* unknown directories: skip */ }
+      this.installCheckedAt = Date.now();
+    })().finally(() => { this.installCheck = null; });
+    return this.installCheck;
+  }
+
+  /** Data and user directories of the daemon, readable from this process. */
+  async resolveInstallDirs(client) {
+    if (this.installDirs && this.installDirs.client === client) return this.installDirs;
+    const read = async (key) => {
+      const res = await client.unary('settingsGetValue', { key, valueFormat: 'json' }, { timeoutMs: 10000 });
+      const value = JSON.parse(res.encodedValue || '""');
+      return typeof value === 'string' && value ? this.toLocalPath(value) || value : '';
+    };
+    const [dataDir, userDir] = await Promise.all([read('directories.data'), read('directories.user')]);
+    this.installDirs = { client, dataDir, userDir };
+    return this.installDirs;
+  }
+
+  /** Modification times of index files, installed platform/tool folders and user libraries. */
+  async installStateStamp(client) {
+    const { dataDir, userDir } = await this.resolveInstallDirs(client);
+    const list = async (dir) => { try { return (await this.readdir(dir)).sort(); } catch (_) { return []; } };
+    const files = [];
+    if (dataDir) {
+      // Read the folders in parallel: from WSL, Windows folders are slow to list one by one.
+      const packages = path.join(dataDir, 'packages');
+      const [top, vendors] = await Promise.all([list(dataDir), list(packages)]);
+      for (const name of top) if (/\.json$/i.test(name)) files.push(path.join(dataDir, name));
+      const dirs = vendors.flatMap((vendor) => ['hardware', 'tools'].map((kind) => path.join(packages, vendor, kind)));
+      const listed = await Promise.all(dirs.map(list));
+      dirs.forEach((dir, i) => { for (const name of listed[i]) files.push(path.join(dir, name)); });
+    }
+    if (userDir) files.push(path.join(userDir, 'libraries'));
+    const parts = await Promise.all(files.map(async (file) => {
+      try { const st = await this.stat(file); return `${file}:${st.mtimeMs}:${st.size}`; } catch (_) { return `${file}:-`; }
+    }));
+    return parts.join('\n');
   }
 
   /** Modification stamp of a sketch's sketch.yaml (or sketch.yml); '' when unreadable. */
@@ -198,13 +268,19 @@ class ArduinoService extends EventEmitter {
   async reloadInstances() {
     if (!this.client) return;
     const client = this.client;
+    // Changes made by this reload (and the update or install before it) are now loaded.
+    if (this.installStateIntervalMs > 0) {
+      try { this.installStamp = await this.installStateStamp(client); this.installCheckedAt = Date.now(); } catch (_) { /* skip */ }
+    }
     for (const [key, pending] of this.instances) {
       try {
         const entry = await pending;
         const [profile, sketchPath] = key === '|' ? ['', ''] : key.split('|');
         if (profile) this.profileStamps.set(key, await this.sketchYamlStamp(sketchPath));
         const result = await this.runInit(client, entry.instance, { profile, sketchPath });
-        this.instances.set(key, Promise.resolve({ instance: entry.instance, ...result }));
+        // A new object for the same instance: Init restarts its board discoveries, and
+        // callers key "discovery already running" on the instance object.
+        this.instances.set(key, Promise.resolve({ instance: { ...entry.instance }, ...result }));
       } catch (_) {
         this.instances.delete(key);
       }

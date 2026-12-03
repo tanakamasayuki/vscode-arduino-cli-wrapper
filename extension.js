@@ -1200,6 +1200,7 @@ function getArduinoService() {
     if (!info || info.expected) return;
     getOutput().appendLine(t('daemonExited', { code: info.code == null ? (info.signal || '?') : info.code }));
   });
+  arduinoService.on('installChanged', () => getOutput().appendLine(t('daemonInstallChanged')));
   return arduinoService;
 }
 
@@ -1230,6 +1231,7 @@ async function getWindowsArduinoService() {
       // Profile sketch paths are Windows paths; read their sketch.yaml through /mnt or \\wsl.localhost.
       toLocalPath: (p) => require('./src/debug/gdb-wsl-bridge').toWslPath(p)
     });
+    windowsArduinoService.on('installChanged', () => getOutput().appendLine(`${t('daemonInstallChanged')} (Windows)`));
     windowsArduinoService.on('exit', (info) => {
       if (!info || info.expected) return;
       getOutput().appendLine(t('daemonExited', { code: info.code == null ? (info.signal || '?') : info.code }) + ' (Windows)');
